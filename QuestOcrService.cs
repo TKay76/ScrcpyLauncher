@@ -511,10 +511,18 @@ namespace ScrcpyLauncher
             if (string.IsNullOrEmpty(title)) title = objective;
 
             // Detect Monster Species & specific Monster Name FIRST (helps catch Nest quests even if "둥지" has an OCR typo!)
-            string species = FindBestMatch(allText, AllSpecies, 1);
             string targetMonster = FindBestMatch(objective, AllMonsterNames, 1);
             if (!string.IsNullOrEmpty(targetMonster))
                 objective = ReplaceFuzzySubstring(objective, targetMonster, 1);
+
+            // Prevent "아종" (e.g. 리오레이아 아종 / 디아블로스 아종) from falsely fuzzy-matching "아룡종" (Levenshtein distance 1)!
+            string speciesText = allText;
+            if (!string.IsNullOrEmpty(targetMonster))
+                speciesText = speciesText.Replace(targetMonster, " ");
+            speciesText = speciesText.Replace("아종", " ");
+            string species = FindBestMatch(speciesText, AllSpecies, 1);
+            if (string.IsNullOrEmpty(species) && !string.IsNullOrEmpty(targetMonster) && targetMonster.StartsWith("융광종"))
+                species = "융광종";
 
             // Detect Weapon condition (원거리 / 근거리 · 근접)
             string weapon = "";
@@ -1023,6 +1031,7 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "사막 비룡의 이동 경로 추적", Region = "열사 평원", Species = "비룡종", ActionType = "포획", ObjectiveText = "열사 평원에서 비룡종 포획" },
             new QuestTitleTemplate { Title = "신비로운 부패의 심연", Region = "부패의 심연", Species = "수룡종", ActionType = "포획", ObjectiveText = "부패의 심연에서 수룡종 포획" },
             new QuestTitleTemplate { Title = "함정의 수수께끼", Region = "거목의 벌판", Species = "아룡종", ActionType = "포획", ObjectiveText = "거목의 벌판에서 아룡종 포획" },
+            new QuestTitleTemplate { Title = "일생일대의 대어 낚시", Region = "열사 평원", Species = "어룡종", ActionType = "포획", ObjectiveText = "열사 평원에서 어룡종 포획" },
 
             // Field — Hunt / Radiant
             new QuestTitleTemplate { Title = "심연 밑바닥의 강렬한 빛", Region = "부패의 심연", Species = "융광종", ActionType = "사냥", ObjectiveText = "부패의 심연에서 융광종 사냥" },
@@ -1036,6 +1045,12 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "다가오는 어둠", Region = "부패의 심연", Species = "아룡종", ActionType = "사냥", ObjectiveText = "부패의 심연에서 아룡종 사냥" },
             new QuestTitleTemplate { Title = "섬에 사는 맹수의 방해", Region = "찬란한 군도", Species = "수룡종", ActionType = "사냥", ObjectiveText = "찬란한 군도에서 수룡종 사냥" },
             new QuestTitleTemplate { Title = "빛나는 깃털", Region = "열사 평원", Species = "조룡종", ActionType = "사냥", ObjectiveText = "열사 평원에서 조룡종 사냥" },
+            new QuestTitleTemplate { Title = "아이루의 역습이다냥", Region = "거목의 벌판", Species = "융광종", ActionType = "사냥", ObjectiveText = "거목의 벌판에서 융광종 사냥" },
+            new QuestTitleTemplate { Title = "금단의 악기 제작", Region = "찬란한 군도", Species = "아룡종", ActionType = "사냥", ObjectiveText = "찬란한 군도에서 아룡종 사냥" },
+            new QuestTitleTemplate { Title = "풋내기 모험가", Region = "찬란한 군도", Species = "비룡종", ActionType = "사냥", ObjectiveText = "찬란한 군도에서 비룡종 사냥" },
+            new QuestTitleTemplate { Title = "조용히 해 달라냥", Region = "거목의 벌판", Species = "수룡종", ActionType = "사냥", ObjectiveText = "거목의 벌판에서 수룡종 사냥" },
+            new QuestTitleTemplate { Title = "송곳니를 드러낸 난폭자", Region = "거목의 벌판", Species = "아룡종", ActionType = "사냥", ObjectiveText = "거목의 벌판에서 아룡종 사냥" },
+            new QuestTitleTemplate { Title = "군도의 골칫거리", Region = "찬란한 군도", Species = "조룡종", ActionType = "사냥", ObjectiveText = "찬란한 군도에서 조룡종 사냥" },
 
             // Any-Field — Weapon Condition
             new QuestTitleTemplate { Title = "일정 대지연", Region = "필드 (지역 무관)", IsAnyField = true, Species = "비룡종", ActionType = "사냥", WeaponType = "원거리", ObjectiveText = "필드에서 원거리 무기를 사용해 비룡종 사냥" },
@@ -1044,6 +1059,9 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "신선도를 유지하기 위한 시도", Region = "필드 (지역 무관)", IsAnyField = true, Species = "아룡종", ActionType = "사냥", WeaponType = "원거리", ObjectiveText = "필드에서 원거리 무기를 사용해 아룡종 사냥" },
             new QuestTitleTemplate { Title = "궁극의 맛을 찾아서", Region = "필드 (지역 무관)", IsAnyField = true, Species = "어룡종", ActionType = "사냥", WeaponType = "근거리", ObjectiveText = "필드에서 근접 무기를 사용해 어룡종 사냥" },
             new QuestTitleTemplate { Title = "외출 시 호신술", Region = "필드 (지역 무관)", IsAnyField = true, Species = "융광종", ActionType = "사냥", WeaponType = "원거리", ObjectiveText = "필드에서 원거리 무기를 사용해 융광종 사냥" },
+            new QuestTitleTemplate { Title = "두 발 달린 돌 도둑", Region = "필드 (지역 무관)", IsAnyField = true, Species = "수룡종", ActionType = "사냥", WeaponType = "근거리", ObjectiveText = "필드에서 근접 무기를 사용해 수룡종 사냥" },
+            new QuestTitleTemplate { Title = "아주 싱싱한 육질", Region = "필드 (지역 무관)", IsAnyField = true, Species = "아룡종", ActionType = "사냥", WeaponType = "근거리", ObjectiveText = "필드에서 근접 무기를 사용해 아룡종 사냥" },
+            new QuestTitleTemplate { Title = "방해 받은 휴일", Region = "필드 (지역 무관)", IsAnyField = true, Species = "수룡종", ActionType = "사냥", WeaponType = "원거리", ObjectiveText = "필드에서 원거리 무기를 사용해 수룡종 사냥" },
 
             // Nest (Instance)
             new QuestTitleTemplate { Title = "태양보다 눈부신 녀석", Region = "둥지", IsNest = true, TargetMonster = "치치야크", ActionType = "사냥", ObjectiveText = "둥지에서 치치야크 사냥(난이도V)" },
@@ -1066,16 +1084,19 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "설욕의 낚시", Region = "둥지", IsNest = true, TargetMonster = "쥬라토도스", ActionType = "포획", ObjectiveText = "둥지에서 쥬라토도스 포획(난이도V)" },
             new QuestTitleTemplate { Title = "진흙은 최상급 팩", Region = "둥지", IsNest = true, TargetMonster = "볼보로스", ActionType = "포획", ObjectiveText = "둥지에서 볼보로스 포획(난이도V)" },
             new QuestTitleTemplate { Title = "영감은 갑작스럽게", Region = "둥지", IsNest = true, TargetMonster = "오도가론", ActionType = "포획", ObjectiveText = "둥지에서 오도가론 포획(난이도V)" },
-            new QuestTitleTemplate { Title = "깊은 숲에 숨은 공포", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 푸케푸케", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 푸케푸케 사냥(난이도V)" }
+            new QuestTitleTemplate { Title = "깊은 숲에 숨은 공포", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 푸케푸케", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 푸케푸케 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "기사가 나설 차례다", Region = "둥지", IsNest = true, TargetMonster = "리오레우스", ActionType = "포획", ObjectiveText = "둥지에서 리오레우스 포획(난이도V)" },
+            new QuestTitleTemplate { Title = "꼼짝달싹 못 해!", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 도스기르오스", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 도스기르오스 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "벚꽃빛 여왕, 분노를 가라앉혀 주세요", Region = "둥지", IsNest = true, TargetMonster = "리오레이아 아종", ActionType = "사냥", ObjectiveText = "둥지에서 리오레이아 아종 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "심홍색 고기 요리 마이스터", Region = "둥지", IsNest = true, TargetMonster = "오도가론", ActionType = "사냥", ObjectiveText = "둥지에서 오도가론 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "하얀 열차", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 라도발킨", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 라도발킨 사냥(난이도V)" }
         };
 
         private static List<QuestTitleTemplate> _learnedTitleCache = null;
 
         public static string GetTitleDbPath()
         {
-            string dir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
-            if (string.IsNullOrEmpty(dir)) dir = AppDomain.CurrentDomain.BaseDirectory;
-            return Path.Combine(dir, "quest_title_db.json");
+            return Path.Combine(StorageHelper.DataDir, "quest_title_db.json");
         }
 
         private static List<QuestTitleTemplate> GetAllTitleTemplates()
@@ -1138,9 +1159,13 @@ namespace ScrcpyLauncher
             try
             {
                 var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
-                File.WriteAllText(GetTitleDbPath(), ser.Serialize(_learnedTitleCache), System.Text.Encoding.UTF8);
+                string err;
+                StorageHelper.WriteAllTextAtomic(GetTitleDbPath(), ser.Serialize(_learnedTitleCache), System.Text.Encoding.UTF8, out err);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                StorageHelper.NotifyStorageError("퀘스트 DB 저장 실패: " + ex.Message);
+            }
         }
 
         public static QuestTitleTemplate MatchTitleTemplate(string ocrLine)
@@ -1475,9 +1500,7 @@ namespace ScrcpyLauncher
 
         public static string GetActiveQuestsPath()
         {
-            string dir = Path.GetDirectoryName(System.Reflection.Assembly.GetExecutingAssembly().Location);
-            if (string.IsNullOrEmpty(dir)) dir = AppDomain.CurrentDomain.BaseDirectory;
-            return Path.Combine(dir, "quests_active.json");
+            return Path.Combine(StorageHelper.DataDir, "quests_active.json");
         }
 
         public static void SaveActiveQuests(List<QuestEntry> quests)
@@ -1486,9 +1509,13 @@ namespace ScrcpyLauncher
             {
                 var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
                 string json = ser.Serialize(quests ?? new List<QuestEntry>());
-                File.WriteAllText(GetActiveQuestsPath(), json, System.Text.Encoding.UTF8);
+                string err;
+                StorageHelper.WriteAllTextAtomic(GetActiveQuestsPath(), json, System.Text.Encoding.UTF8, out err);
             }
-            catch { }
+            catch (Exception ex)
+            {
+                StorageHelper.NotifyStorageError("보유 퀘스트 저장 실패: " + ex.Message);
+            }
         }
 
         public static List<QuestEntry> LoadActiveQuests()
@@ -1513,7 +1540,7 @@ namespace ScrcpyLauncher
             if (e == null) return;
             try
             {
-                string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "quest_history.csv");
+                string path = Path.Combine(StorageHelper.DataDir, "quest_history.csv");
                 bool writeHeader = !File.Exists(path);
                 using (var sw = new StreamWriter(path, true, new System.Text.UTF8Encoding(true)))
                 {

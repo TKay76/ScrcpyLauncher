@@ -238,7 +238,7 @@ namespace ScrcpyLauncher
 
         public static string GetKeymapsDir()
         {
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "keymaps");
+            return Path.Combine(StorageHelper.DataDir, "keymaps");
         }
 
         public static List<KeymapProfile> LoadCustomProfiles()
@@ -286,7 +286,8 @@ namespace ScrcpyLauncher
             var serializer = new JavaScriptSerializer();
             IsBuiltIn = false;
             FilePath = newPath;
-            File.WriteAllText(newPath, serializer.Serialize(this), new UTF8Encoding(false));
+            string err;
+            StorageHelper.WriteAllTextAtomic(newPath, serializer.Serialize(this), new UTF8Encoding(false), out err);
         }
 
         public void DeleteCustomFile()

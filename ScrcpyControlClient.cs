@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net.Sockets;
@@ -12,34 +12,73 @@ namespace ScrcpyLauncher
 {
     public class ScrcpyControlClient : IDisposable
     {
+        private sealed class QueuedPacket
+        {
+            public byte[] Data;
+            public bool IsMove;
+            public long PointerId;
+        }
+
+        private sealed class ControlSession
+        {
+            public int SessionId;
+            public string Serial;
+            public int LocalPort;
+            public Process ServerProc;
+            public TcpClient VideoTcp;
+            public NetworkStream VideoStream;
+            public TcpClient CtrlTcp;
+            public NetworkStream CtrlStream;
+            public Thread VideoDrainThread;
+            public Thread CtrlDrainThread;
+            public Thread SendThread;
+
+            public readonly object QueueLock = new object();
+            public readonly LinkedList<QueuedPacket> Queue = new LinkedList<QueuedPacket>();
+            public readonly Dictionary<long, LinkedListNode<QueuedPacket>> PendingMoveByPointer = new Dictionary<long, LinkedListNode<QueuedPacket>>();
+            public readonly AutoResetEvent WakeSignal = new AutoResetEvent(false);
+            public const int MaxQueueSize = 256;
+
+            public volatile bool Active;
+            public volatile bool SendStop;
+            public int FaultedFlag;
+            public bool IsFaulted { get { return Volatile.Read(ref FaultedFlag) != 0; } }
+        }
+
         private readonly AdbService _adb;
-        private Process _serverProc;
-        private TcpClient _videoTcp;
-        private NetworkStream _videoStream;
-        private Thread _videoDrainThread;
-        private TcpClient _ctrlTcp;
-        private NetworkStream _ctrlStream;
-        private Thread _ctrlDrainThread;
-        private BlockingCollection<byte[]> _sendQueue;
-        private Thread _sendThread;
-        private readonly object _sendLock = new object();
+        private readonly SemaphoreSlim _connectLock = new SemaphoreSlim(1, 1);
+        private static int _nextSessionId = 0;
         private static readonly Random _rng = new Random();
         private static readonly object _rngLock = new object();
 
-        private string _serial = "";
-        private int _localPort = 27199;
+        private ControlSession _session;
         private volatile int _screenWidth = 1920;
         private volatile int _screenHeight = 1080;
-        private volatile bool _running = false;
         private volatile bool _noVideoMode = false;
         private bool _isVirtualDisplay = false;
         private volatile int _nativeLongSide = 0;
         private volatile int _nativeShortSide = 0;
         private int _refreshingNativeSize = 0;
 
+        public event Action<int, string> ConnectionFaulted;
+
         public bool IsConnected
         {
-            get { return _ctrlTcp != null && _ctrlTcp.Connected && _ctrlStream != null; }
+            get
+            {
+                var s = Volatile.Read(ref _session);
+                return s != null && s.Active && !s.IsFaulted && !s.SendStop &&
+                       s.CtrlStream != null && s.CtrlTcp != null && s.CtrlTcp.Connected;
+            }
+        }
+
+        public int CurrentSessionId
+        {
+            get
+            {
+                var s = Volatile.Read(ref _session);
+                return (s != null && s.Active && !s.IsFaulted && !s.SendStop) ? s.SessionId : 0;
+            }
         }
 
         public bool IsNoVideoMode { get { return _noVideoMode; } }
@@ -51,6 +90,18 @@ namespace ScrcpyLauncher
             _adb = adb;
         }
 
+        public static bool IsExperimentalScrcpyVersion(string ver)
+        {
+            if (string.IsNullOrWhiteSpace(ver)) return false;
+            string raw = ver.Trim().TrimStart('v', 'V');
+            if (raw.IndexOf('-') >= 0) return true;
+            var m = Regex.Match(raw, @"^(\d+)\.(\d+)");
+            if (!m.Success) return true;
+            int maj;
+            if (!int.TryParse(m.Groups[1].Value, out maj)) return true;
+            return maj >= 6;
+        }
+
         public void SetScreenSize(int width, int height)
         {
             if (!_noVideoMode) return;
@@ -59,20 +110,22 @@ namespace ScrcpyLauncher
             ApplyTextureDimensions(width, height);
 
             // If physical foldable switched between cover & inner display (aspect ratio jump), re-query wm size asynchronously
-            if (!_isVirtualDisplay && _nativeLongSide > 0 && _nativeShortSide > 0)
+            var s = Volatile.Read(ref _session);
+            string ser = s != null ? s.Serial : "";
+            if (!_isVirtualDisplay && _nativeLongSide > 0 && _nativeShortSide > 0 && !string.IsNullOrEmpty(ser))
             {
                 double texRatio = (double)Math.Max(width, height) / Math.Max(1, Math.Min(width, height));
                 double natRatio = (double)_nativeLongSide / Math.Max(1, _nativeShortSide);
                 if (Math.Abs(texRatio - natRatio) > 0.18)
                 {
-                    RefreshFoldableDisplaySizeInBackground(width, height);
+                    RefreshFoldableDisplaySizeInBackground(ser, width, height);
                 }
             }
         }
 
         private void ApplyTextureDimensions(int texW, int texH)
         {
-            if (_isVirtualDisplay || _nativeLongSide <= 0 || _nativeShortSide <= 0)
+            if (_nativeLongSide <= 0 || _nativeShortSide <= 0)
             {
                 if (texW > 0 && texH > 0)
                 {
@@ -87,15 +140,14 @@ namespace ScrcpyLauncher
             _screenHeight = landscape ? _nativeShortSide : _nativeLongSide;
         }
 
-        private void RefreshFoldableDisplaySizeInBackground(int latestTexW, int latestTexH)
+        private void RefreshFoldableDisplaySizeInBackground(string serial, int latestTexW, int latestTexH)
         {
             if (Interlocked.CompareExchange(ref _refreshingNativeSize, 1, 0) != 0) return;
-            string ser = _serial;
             Task.Run(async () =>
             {
                 try
                 {
-                    await ProbePhysicalDisplaySizeAsync(ser);
+                    await ProbePhysicalDisplaySizeAsync(serial);
                     ApplyTextureDimensions(latestTexW, latestTexH);
                 }
                 catch { }
@@ -151,66 +203,112 @@ namespace ScrcpyLauncher
             return (maj > 2) || (maj == 2 && min >= 1);
         }
 
+        private static string NewScid()
+        {
+            lock (_rngLock)
+            {
+                return _rng.Next(0x10000000, 0x7FFFFFFF).ToString("x8");
+            }
+        }
+
+        private static int PickRandomPort(HashSet<int> exclude)
+        {
+            lock (_rngLock)
+            {
+                int port;
+                int attempts = 0;
+                do
+                {
+                    port = _rng.Next(27200, 27900);
+                    attempts++;
+                } while (exclude != null && exclude.Contains(port) && attempts < 40);
+                return port;
+            }
+        }
+
+        private async Task<Tuple<bool, int, string>> TryForwardPortAsync(string serial, string scid, int avoidPort)
+        {
+            var exclude = new HashSet<int>();
+            if (avoidPort > 0) exclude.Add(avoidPort);
+            string lastErr = "";
+
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                int port = PickRandomPort(exclude);
+                exclude.Add(port);
+
+                var fwdRes = await _adb.RunAsync(_adb.AdbPath,
+                    string.Format("-s \"{0}\" forward tcp:{1} localabstract:scrcpy_{2}", serial, port, scid), 5000);
+                if (fwdRes.ExitCode == 0)
+                    return Tuple.Create(true, port, "");
+                lastErr = fwdRes.Combined.Trim();
+            }
+            return Tuple.Create(false, 0, "ADB 포트 포워딩 실패 (3회 시도): " + lastErr);
+        }
+
         public async Task<Tuple<bool, string>> ConnectAsync(string serial, string scrcpyVersion, string displayId, int width, int height)
         {
-            await DisconnectAsync();
-            _serial = serial;
-            _isVirtualDisplay = !string.IsNullOrWhiteSpace(displayId) && displayId != "0";
-            _nativeLongSide = 0;
-            _nativeShortSide = 0;
-
-            if (!_adb.IsValid)
-                return Tuple.Create(false, "scrcpy 폴더가 설정되지 않았습니다.");
-
-            string serverJar = Path.Combine(_adb.ScrcpyDir, "scrcpy-server");
-            if (!File.Exists(serverJar))
-                return Tuple.Create(false, "scrcpy-server 파일을 찾을 수 없습니다.");
-
-            string ver = (scrcpyVersion ?? "").TrimStart('v', 'V');
-            if (string.IsNullOrEmpty(ver)) ver = "3.2";
-
-            var pushRes = await _adb.RunAsync(_adb.AdbPath,
-                string.Format("-s \"{0}\" push \"{1}\" /data/local/tmp/scrcpy-server.jar", serial, serverJar), 8000);
-            if (pushRes.ExitCode != 0)
-                return Tuple.Create(false, "scrcpy-server 전송 실패: " + pushRes.Combined.Trim());
-
-            if (!_isVirtualDisplay)
-                await ProbePhysicalDisplaySizeAsync(serial);
-
-            int firstPort = 0;
-            if (SupportsNoVideoControl(ver))
+            await _connectLock.WaitAsync();
+            try
             {
-                var pureRes = await ConnectNoVideoOnceAsync(serial, ver, displayId, width, height, 0, p => firstPort = p);
-                if (pureRes.Item1)
-                    return pureRes;
-            }
+                await DisconnectLockedAsync();
 
-            // Automatic fallback for legacy scrcpy (< 2.1) servers
-            return await ConnectLegacyVideoOnceAsync(serial, ver, displayId, firstPort);
+                _isVirtualDisplay = !string.IsNullOrWhiteSpace(displayId) && displayId != "0";
+                _nativeLongSide = 0;
+                _nativeShortSide = 0;
+
+                if (!_adb.IsValid)
+                    return Tuple.Create(false, "scrcpy 폴더가 설정되지 않았습니다.");
+
+                string serverJar = Path.Combine(_adb.ScrcpyDir, "scrcpy-server");
+                if (!File.Exists(serverJar))
+                    return Tuple.Create(false, "scrcpy-server 파일을 찾을 수 없습니다.");
+
+                string ver = (scrcpyVersion ?? "").TrimStart('v', 'V');
+                if (string.IsNullOrEmpty(ver)) ver = "3.2";
+
+                var pushRes = await _adb.RunAsync(_adb.AdbPath,
+                    string.Format("-s \"{0}\" push \"{1}\" /data/local/tmp/scrcpy-server.jar", serial, serverJar), 8000);
+                if (pushRes.ExitCode != 0)
+                    return Tuple.Create(false, "scrcpy-server 전송 실패: " + pushRes.Combined.Trim());
+
+                if (!_isVirtualDisplay)
+                    await ProbePhysicalDisplaySizeAsync(serial);
+
+                int firstPort = 0;
+                if (SupportsNoVideoControl(ver))
+                {
+                    var pureRes = await ConnectNoVideoOnceAsync(serial, ver, displayId, width, height, 0, p => firstPort = p);
+                    if (pureRes.Item1)
+                        return pureRes;
+                }
+
+                // Automatic fallback for legacy scrcpy (< 2.1) servers
+                return await ConnectLegacyVideoOnceAsync(serial, ver, displayId, firstPort);
+            }
+            finally
+            {
+                _connectLock.Release();
+            }
         }
 
         private async Task<Tuple<bool, string>> ConnectNoVideoOnceAsync(string serial, string ver, string displayId, int width, int height, int avoidPort, Action<int> onPortPicked)
         {
-            string scid;
-            int port;
-            lock (_rngLock)
-            {
-                scid = _rng.Next(0x10000000, 0x7FFFFFFF).ToString("x8");
-                do
-                {
-                    port = _rng.Next(27200, 27900);
-                } while (port == avoidPort);
-            }
-            _localPort = port;
+            string scid = NewScid();
+            var fwd = await TryForwardPortAsync(serial, scid, avoidPort);
+            if (!fwd.Item1)
+                return Tuple.Create(false, fwd.Item3);
+
+            int port = fwd.Item2;
             if (onPortPicked != null) onPortPicked(port);
 
-            var fwdRes = await _adb.RunAsync(_adb.AdbPath,
-                string.Format("-s \"{0}\" forward tcp:{1} localabstract:scrcpy_{2}", serial, _localPort, scid), 5000);
-            if (fwdRes.ExitCode != 0)
-                return Tuple.Create(false, "ADB 포트 포워딩 실패: " + fwdRes.Combined.Trim());
+            var session = new ControlSession
+            {
+                SessionId = Interlocked.Increment(ref _nextSessionId),
+                Serial = serial,
+                LocalPort = port
+            };
 
-            // Zero-Encoder Pure Control Server (video=false audio=false control=true):
-            // Injects native 1:1 display pixel coordinates with 0% GPU/MediaCodec overhead and zero encoder contention!
             string dispArg = string.IsNullOrWhiteSpace(displayId) ? "" : (" display_id=" + displayId);
             string shellCmd = string.Format(
                 "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server {0} scid={1} log_level=warn tunnel_forward=true video=false audio=false control=true clipboard_autosync=false cleanup=false send_device_meta=false send_dummy_byte=true{2}",
@@ -230,19 +328,20 @@ namespace ScrcpyLauncher
             };
 
             var errBuf = new StringBuilder();
-            _serverProc = new Process { StartInfo = psi };
-            _serverProc.OutputDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
-            _serverProc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
-            _serverProc.Start();
-            _serverProc.BeginOutputReadLine();
-            _serverProc.BeginErrorReadLine();
+            var proc = new Process { StartInfo = psi };
+            proc.OutputDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
+            proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            session.ServerProc = proc;
 
             var connectRes = await Task.Run(() =>
             {
                 for (int i = 0; i < 35; i++)
                 {
                     Thread.Sleep(60);
-                    if (_serverProc.HasExited)
+                    if (proc.HasExited)
                         return Tuple.Create(false, "제어 서버가 종료됨: " + errBuf.ToString().Trim());
 
                     TcpClient ctl = null;
@@ -250,7 +349,7 @@ namespace ScrcpyLauncher
                     {
                         ctl = new TcpClient();
                         ctl.NoDelay = true;
-                        ctl.Connect("127.0.0.1", _localPort);
+                        ctl.Connect("127.0.0.1", port);
                         var cs = ctl.GetStream();
                         cs.ReadTimeout = 1200;
                         int dummy = cs.ReadByte();
@@ -262,24 +361,29 @@ namespace ScrcpyLauncher
 
                         cs.ReadTimeout = Timeout.Infinite;
                         _noVideoMode = true;
+                        if (_isVirtualDisplay && width > 0 && height > 0)
+                        {
+                            _nativeLongSide = Math.Max(width, height);
+                            _nativeShortSide = Math.Min(width, height);
+                        }
                         if (width > 0 && height > 0)
                             ApplyTextureDimensions(width, height);
                         else if (_nativeLongSide > 0 && _nativeShortSide > 0)
                             ApplyTextureDimensions(_nativeLongSide, _nativeShortSide);
 
-                        _ctrlTcp = ctl;
-                        _ctrlStream = cs;
-                        _running = true;
+                        session.CtrlTcp = ctl;
+                        session.CtrlStream = cs;
+                        session.Active = true;
+                        Volatile.Write(ref _session, session);
 
-                        _ctrlDrainThread = new Thread(DrainControlLoop) { IsBackground = true };
-                        _ctrlDrainThread.Start();
+                        session.CtrlDrainThread = new Thread(() => DrainControlLoop(session)) { IsBackground = true };
+                        session.CtrlDrainThread.Start();
 
-                        _sendQueue = new BlockingCollection<byte[]>();
-                        _sendThread = new Thread(SendLoop) { IsBackground = true, Priority = ThreadPriority.Highest };
-                        _sendThread.Start();
+                        session.SendThread = new Thread(() => SendLoop(session)) { IsBackground = true, Priority = ThreadPriority.Highest };
+                        session.SendThread.Start();
 
-                        return Tuple.Create(true, string.Format("멀티터치 무부하 제어 연결 완료 (Zero-Encoder {0}x{1}, display={2})",
-                            _screenWidth, _screenHeight, string.IsNullOrEmpty(displayId) ? "0" : displayId));
+                        return Tuple.Create(true, string.Format("멀티터치 무부하 제어 연결 완료 (Zero-Encoder {0}x{1}, display={2}, session={3})",
+                            _screenWidth, _screenHeight, string.IsNullOrEmpty(displayId) ? "0" : displayId, session.SessionId));
                     }
                     catch
                     {
@@ -292,7 +396,7 @@ namespace ScrcpyLauncher
             if (connectRes.Item1)
                 return connectRes;
 
-            await DisconnectAsync();
+            await TeardownSessionAsync(session);
             string err = errBuf.ToString().Trim();
             return Tuple.Create(false, string.IsNullOrEmpty(connectRes.Item2)
                 ? ("제어 소켓 연결 시간 초과" + (string.IsNullOrEmpty(err) ? "" : ": " + err))
@@ -301,22 +405,18 @@ namespace ScrcpyLauncher
 
         private async Task<Tuple<bool, string>> ConnectLegacyVideoOnceAsync(string serial, string ver, string displayId, int avoidPort)
         {
-            string scid;
-            int port;
-            lock (_rngLock)
-            {
-                scid = _rng.Next(0x10000000, 0x7FFFFFFF).ToString("x8");
-                do
-                {
-                    port = _rng.Next(27200, 27900);
-                } while (port == avoidPort);
-            }
-            _localPort = port;
+            string scid = NewScid();
+            var fwd = await TryForwardPortAsync(serial, scid, avoidPort);
+            if (!fwd.Item1)
+                return Tuple.Create(false, fwd.Item3);
 
-            var fwdRes = await _adb.RunAsync(_adb.AdbPath,
-                string.Format("-s \"{0}\" forward tcp:{1} localabstract:scrcpy_{2}", serial, _localPort, scid), 5000);
-            if (fwdRes.ExitCode != 0)
-                return Tuple.Create(false, "ADB 포트 포워딩 실패: " + fwdRes.Combined.Trim());
+            int port = fwd.Item2;
+            var session = new ControlSession
+            {
+                SessionId = Interlocked.Increment(ref _nextSessionId),
+                Serial = serial,
+                LocalPort = port
+            };
 
             string dispArg = string.IsNullOrWhiteSpace(displayId) ? "" : (" display_id=" + displayId);
             string shellCmd = string.Format(
@@ -337,19 +437,20 @@ namespace ScrcpyLauncher
             };
 
             var errBuf = new StringBuilder();
-            _serverProc = new Process { StartInfo = psi };
-            _serverProc.OutputDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
-            _serverProc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
-            _serverProc.Start();
-            _serverProc.BeginOutputReadLine();
-            _serverProc.BeginErrorReadLine();
+            var proc = new Process { StartInfo = psi };
+            proc.OutputDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
+            proc.ErrorDataReceived += (s, e) => { if (e.Data != null) errBuf.AppendLine(e.Data); };
+            proc.Start();
+            proc.BeginOutputReadLine();
+            proc.BeginErrorReadLine();
+            session.ServerProc = proc;
 
             var connectRes = await Task.Run(() =>
             {
                 for (int i = 0; i < 40; i++)
                 {
                     Thread.Sleep(100);
-                    if (_serverProc.HasExited)
+                    if (proc.HasExited)
                         return Tuple.Create(false, "제어 서버가 종료됨: " + errBuf.ToString().Trim());
 
                     TcpClient vid = null;
@@ -358,7 +459,7 @@ namespace ScrcpyLauncher
                     {
                         vid = new TcpClient();
                         vid.NoDelay = true;
-                        vid.Connect("127.0.0.1", _localPort);
+                        vid.Connect("127.0.0.1", port);
                         var vs = vid.GetStream();
                         vs.ReadTimeout = 1500;
                         int dummy = vs.ReadByte();
@@ -370,7 +471,7 @@ namespace ScrcpyLauncher
 
                         ctl = new TcpClient();
                         ctl.NoDelay = true;
-                        ctl.Connect("127.0.0.1", _localPort);
+                        ctl.Connect("127.0.0.1", port);
                         var cs = ctl.GetStream();
 
                         byte[] meta = ReadExact(vs, 12);
@@ -392,23 +493,24 @@ namespace ScrcpyLauncher
                         }
 
                         vs.ReadTimeout = Timeout.Infinite;
-                        _videoTcp = vid;
-                        _videoStream = vs;
-                        _ctrlTcp = ctl;
-                        _ctrlStream = cs;
-                        _running = true;
+                        session.VideoTcp = vid;
+                        session.VideoStream = vs;
+                        session.CtrlTcp = ctl;
+                        session.CtrlStream = cs;
+                        session.Active = true;
+                        Volatile.Write(ref _session, session);
 
-                        _videoDrainThread = new Thread(DrainVideoLoop) { IsBackground = true };
-                        _videoDrainThread.Start();
+                        session.VideoDrainThread = new Thread(() => DrainVideoLoop(session)) { IsBackground = true };
+                        session.VideoDrainThread.Start();
 
-                        _ctrlDrainThread = new Thread(DrainControlLoop) { IsBackground = true };
-                        _ctrlDrainThread.Start();
+                        session.CtrlDrainThread = new Thread(() => DrainControlLoop(session)) { IsBackground = true };
+                        session.CtrlDrainThread.Start();
 
-                        _sendQueue = new BlockingCollection<byte[]>();
-                        _sendThread = new Thread(SendLoop) { IsBackground = true, Priority = ThreadPriority.Highest };
-                        _sendThread.Start();
+                        session.SendThread = new Thread(() => SendLoop(session)) { IsBackground = true, Priority = ThreadPriority.Highest };
+                        session.SendThread.Start();
 
-                        return Tuple.Create(true, string.Format("멀티터치 제어 연결 완료 ({0}x{1}, display={2})", _screenWidth, _screenHeight, string.IsNullOrEmpty(displayId) ? "0" : displayId));
+                        return Tuple.Create(true, string.Format("멀티터치 제어 연결 완료 ({0}x{1}, display={2}, session={3})",
+                            _screenWidth, _screenHeight, string.IsNullOrEmpty(displayId) ? "0" : displayId, session.SessionId));
                     }
                     catch
                     {
@@ -421,43 +523,87 @@ namespace ScrcpyLauncher
 
             if (connectRes.Item1)
                 return connectRes;
-            if (!string.IsNullOrEmpty(connectRes.Item2))
-            {
-                await DisconnectAsync();
-                return connectRes;
-            }
 
-            await DisconnectAsync();
+            await TeardownSessionAsync(session);
             string err = errBuf.ToString().Trim();
-            return Tuple.Create(false, "제어 소켓 연결 시간 초과" + (string.IsNullOrEmpty(err) ? "" : ": " + err));
+            return Tuple.Create(false, string.IsNullOrEmpty(connectRes.Item2)
+                ? ("제어 소켓 연결 시간 초과" + (string.IsNullOrEmpty(err) ? "" : ": " + err))
+                : connectRes.Item2);
         }
 
-        private void DrainVideoLoop()
+        private void AttachConnectedSessionForTest(TcpClient ctrlClient, int width, int height)
         {
-            byte[] dump = new byte[4096];
-            try
+            var prev = Interlocked.Exchange(ref _session, null);
+            if (prev != null) StopSessionCore(prev);
+
+            _screenWidth = width > 0 ? width : 1920;
+            _screenHeight = height > 0 ? height : 1080;
+            _noVideoMode = true;
+
+            var session = new ControlSession
             {
-                while (_running && _videoStream != null)
-                {
-                    int n = _videoStream.Read(dump, 0, dump.Length);
-                    if (n <= 0) break;
-                }
-            }
-            catch { }
+                SessionId = Interlocked.Increment(ref _nextSessionId),
+                Serial = "test",
+                LocalPort = 0,
+                CtrlTcp = ctrlClient,
+                CtrlStream = ctrlClient.GetStream(),
+                Active = true
+            };
+            Volatile.Write(ref _session, session);
+
+            session.CtrlDrainThread = new Thread(() => DrainControlLoop(session)) { IsBackground = true };
+            session.CtrlDrainThread.Start();
+
+            session.SendThread = new Thread(() => SendLoop(session)) { IsBackground = true, Priority = ThreadPriority.Highest };
+            session.SendThread.Start();
         }
 
-        private void DrainControlLoop()
+        private void DrainVideoLoop(ControlSession s)
         {
             byte[] dump = new byte[4096];
+            string faultReason = null;
             try
             {
-                while (_running && _ctrlStream != null)
+                while (s.Active && !s.SendStop && s.VideoStream != null)
                 {
-                    int n = _ctrlStream.Read(dump, 0, dump.Length);
-                    if (n <= 0) break;
+                    int n = s.VideoStream.Read(dump, 0, dump.Length);
+                    if (n <= 0)
+                    {
+                        faultReason = "비디오 드레인 스트림 종료 (EOF)";
+                        break;
+                    }
                 }
             }
-            catch { }
+            catch (Exception ex)
+            {
+                faultReason = "비디오 드레인 오류: " + ex.Message;
+            }
+            if (faultReason != null && s.Active && !s.SendStop && !s.IsFaulted)
+                FaultSession(s, faultReason);
+        }
+
+        private void DrainControlLoop(ControlSession s)
+        {
+            byte[] dump = new byte[4096];
+            string faultReason = null;
+            try
+            {
+                while (s.Active && !s.SendStop && s.CtrlStream != null)
+                {
+                    int n = s.CtrlStream.Read(dump, 0, dump.Length);
+                    if (n <= 0)
+                    {
+                        faultReason = "제어 소켓 연결이 종료되었습니다 (EOF)";
+                        break;
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                faultReason = "제어 소켓 읽기 오류: " + ex.Message;
+            }
+            if (faultReason != null && s.Active && !s.SendStop && !s.IsFaulted)
+                FaultSession(s, faultReason);
         }
 
         private static byte[] ReadExact(NetworkStream s, int count)
@@ -473,33 +619,121 @@ namespace ScrcpyLauncher
             return buf;
         }
 
-        private void SendLoop()
+        private void SendLoop(ControlSession s)
         {
             try
             {
-                var q = _sendQueue;
-                if (q == null) return;
-                foreach (var pkt in q.GetConsumingEnumerable())
+                while (s.Active && !s.SendStop && !s.IsFaulted)
                 {
-                    if (!_running) break;
-                    if (pkt == null) continue;
-                    lock (_sendLock)
+                    QueuedPacket pkt = null;
+                    lock (s.QueueLock)
                     {
-                        if (_ctrlStream != null)
-                            _ctrlStream.Write(pkt, 0, pkt.Length);
+                        if (s.Queue.Count > 0)
+                        {
+                            var first = s.Queue.First;
+                            pkt = first.Value;
+                            s.Queue.RemoveFirst();
+                            if (pkt.IsMove && pkt.PointerId != 0)
+                            {
+                                LinkedListNode<QueuedPacket> tracked;
+                                if (s.PendingMoveByPointer.TryGetValue(pkt.PointerId, out tracked) && ReferenceEquals(tracked, first))
+                                    s.PendingMoveByPointer.Remove(pkt.PointerId);
+                            }
+                        }
+                    }
+
+                    if (pkt == null)
+                    {
+                        try { s.WakeSignal.WaitOne(200); } catch { break; }
+                        continue;
+                    }
+
+                    if (pkt.Data != null && s.CtrlStream != null)
+                        s.CtrlStream.Write(pkt.Data, 0, pkt.Data.Length);
+                }
+            }
+            catch (Exception ex)
+            {
+                if (s.Active && !s.SendStop && !s.IsFaulted)
+                    FaultSession(s, "제어 소켓 쓰기 실패: " + ex.Message);
+            }
+        }
+
+        private void EnqueuePacket(byte[] buf, bool isMove = false, long pointerId = 0)
+        {
+            var s = Volatile.Read(ref _session);
+            if (s == null || !s.Active || s.SendStop || s.IsFaulted || buf == null) return;
+
+            bool queueSaturated = false;
+            lock (s.QueueLock)
+            {
+                if (!s.Active || s.SendStop || s.IsFaulted) return;
+
+                if (isMove)
+                {
+                    if (pointerId != 0)
+                    {
+                        LinkedListNode<QueuedPacket> existingMove;
+                        if (s.PendingMoveByPointer.TryGetValue(pointerId, out existingMove))
+                        {
+                            // In-place coalesce keeps strict DOWN -> latest MOVE -> UP order with zero queue growth
+                            existingMove.Value.Data = buf;
+                            return;
+                        }
+                    }
+                    if (s.Queue.Count >= ControlSession.MaxQueueSize)
+                        return; // Drop excess MOVE without blocking Hook thread
+
+                    var node = s.Queue.AddLast(new QueuedPacket { Data = buf, IsMove = true, PointerId = pointerId });
+                    if (pointerId != 0) s.PendingMoveByPointer[pointerId] = node;
+                }
+                else
+                {
+                    // Stop coalescing into earlier MOVEs once DOWN/UP arrives so DOWN->MOVE->UP order never swaps
+                    if (pointerId != 0)
+                        s.PendingMoveByPointer.Remove(pointerId);
+
+                    if (s.Queue.Count >= ControlSession.MaxQueueSize)
+                    {
+                        queueSaturated = true;
+                    }
+                    else
+                    {
+                        s.Queue.AddLast(new QueuedPacket { Data = buf, IsMove = false, PointerId = pointerId });
                     }
                 }
             }
-            catch { }
+
+            if (queueSaturated)
+            {
+                FaultSession(s, "송신 큐 포화 (USB/Wi-Fi 응답 없음)");
+                return;
+            }
+
+            try { s.WakeSignal.Set(); } catch { }
         }
 
-        private void EnqueuePacket(byte[] buf)
+        private void FaultSession(ControlSession s, string reason)
         {
-            var q = _sendQueue;
-            if (q != null && !q.IsAddingCompleted)
+            if (s == null) return;
+            if (Interlocked.CompareExchange(ref s.FaultedFlag, 1, 0) != 0) return;
+            if (s.SendStop) return;
+
+            s.Active = false;
+            var cur = Volatile.Read(ref _session);
+            if (ReferenceEquals(cur, s))
+                Interlocked.CompareExchange(ref _session, null, s);
+
+            int sid = s.SessionId;
+            Task.Run(async () =>
             {
-                try { q.TryAdd(buf); } catch { }
-            }
+                await TeardownSessionAsync(s);
+                var handler = ConnectionFaulted;
+                if (handler != null)
+                {
+                    try { handler(sid, reason); } catch { }
+                }
+            });
         }
 
         // action: 0 = ACTION_DOWN, 1 = ACTION_UP, 2 = ACTION_MOVE
@@ -535,7 +769,7 @@ namespace ScrcpyLauncher
             WriteInt32BE(buf, 24, 0);
             WriteInt32BE(buf, 28, 0);
 
-            EnqueuePacket(buf);
+            EnqueuePacket(buf, action == 2, pointerId);
         }
 
         // SC_CONTROL_MSG_TYPE_INJECT_KEYCODE (type = 0, 14 bytes):
@@ -643,64 +877,100 @@ namespace ScrcpyLauncher
             b[o + 7] = (byte)(v & 0xFF);
         }
 
-        private Tuple<string, int> StopResourcesCore()
+        private void StopSessionCore(ControlSession s)
         {
-            _running = false;
-            _noVideoMode = false;
-            var oldQueue = _sendQueue;
-            _sendQueue = null;
-            if (oldQueue != null)
+            if (s == null) return;
+            s.SendStop = true;
+            s.Active = false;
+
+            lock (s.QueueLock)
             {
-                try { oldQueue.CompleteAdding(); } catch { }
-                try { oldQueue.Dispose(); } catch { }
+                s.Queue.Clear();
+                s.PendingMoveByPointer.Clear();
             }
-            lock (_sendLock)
-            {
-                try { if (_ctrlStream != null) _ctrlStream.Dispose(); } catch { }
-                try { if (_ctrlTcp != null) _ctrlTcp.Close(); } catch { }
-                _ctrlStream = null;
-                _ctrlTcp = null;
-            }
-            try { if (_videoStream != null) _videoStream.Dispose(); } catch { }
-            try { if (_videoTcp != null) _videoTcp.Close(); } catch { }
-            _videoStream = null;
-            _videoTcp = null;
+            try { s.WakeSignal.Set(); } catch { }
+
+            try { if (s.CtrlStream != null) s.CtrlStream.Dispose(); } catch { }
+            try { if (s.CtrlTcp != null) s.CtrlTcp.Close(); } catch { }
+            try { if (s.VideoStream != null) s.VideoStream.Dispose(); } catch { }
+            try { if (s.VideoTcp != null) s.VideoTcp.Close(); } catch { }
 
             try
             {
-                if (_serverProc != null && !_serverProc.HasExited)
-                    _serverProc.Kill();
+                if (s.ServerProc != null && !s.ServerProc.HasExited)
+                {
+                    s.ServerProc.Kill();
+                    try { s.ServerProc.WaitForExit(800); } catch { }
+                }
             }
             catch { }
-            _serverProc = null;
 
-            string ser = _serial;
-            int port = _localPort;
-            _localPort = 0;
-            return Tuple.Create(ser, port);
+            try
+            {
+                if (s.SendThread != null && Thread.CurrentThread != s.SendThread && s.SendThread.IsAlive)
+                    s.SendThread.Join(300);
+            }
+            catch { }
+            try
+            {
+                if (s.CtrlDrainThread != null && Thread.CurrentThread != s.CtrlDrainThread && s.CtrlDrainThread.IsAlive)
+                    s.CtrlDrainThread.Join(150);
+            }
+            catch { }
+            try
+            {
+                if (s.VideoDrainThread != null && Thread.CurrentThread != s.VideoDrainThread && s.VideoDrainThread.IsAlive)
+                    s.VideoDrainThread.Join(150);
+            }
+            catch { }
+
+            try { s.WakeSignal.Dispose(); } catch { }
         }
 
-        public async Task DisconnectAsync()
+        private async Task TeardownSessionAsync(ControlSession s)
         {
-            var info = StopResourcesCore();
-            if (!string.IsNullOrEmpty(info.Item1) && info.Item2 > 0 && _adb.IsValid)
+            if (s == null) return;
+            StopSessionCore(s);
+            if (!string.IsNullOrEmpty(s.Serial) && s.LocalPort > 0 && _adb.IsValid)
             {
                 try
                 {
-                    await _adb.RunAsync(_adb.AdbPath, string.Format("-s \"{0}\" forward --remove tcp:{1}", info.Item1, info.Item2), 2000);
+                    await _adb.RunAsync(_adb.AdbPath, string.Format("-s \"{0}\" forward --remove tcp:{1}", s.Serial, s.LocalPort), 2000);
                 }
                 catch { }
             }
         }
 
+        private async Task DisconnectLockedAsync()
+        {
+            var s = Interlocked.Exchange(ref _session, null);
+            _noVideoMode = false;
+            await TeardownSessionAsync(s);
+        }
+
+        public async Task DisconnectAsync()
+        {
+            await _connectLock.WaitAsync();
+            try
+            {
+                await DisconnectLockedAsync();
+            }
+            finally
+            {
+                _connectLock.Release();
+            }
+        }
+
         public void Disconnect()
         {
-            var info = StopResourcesCore();
-            if (!string.IsNullOrEmpty(info.Item1) && info.Item2 > 0 && _adb.IsValid)
+            var s = Interlocked.Exchange(ref _session, null);
+            _noVideoMode = false;
+            StopSessionCore(s);
+            if (s != null && !string.IsNullOrEmpty(s.Serial) && s.LocalPort > 0 && _adb.IsValid)
             {
                 try
                 {
-                    _adb.RunAsync(_adb.AdbPath, string.Format("-s \"{0}\" forward --remove tcp:{1}", info.Item1, info.Item2), 2000);
+                    _adb.RunAsync(_adb.AdbPath, string.Format("-s \"{0}\" forward --remove tcp:{1}", s.Serial, s.LocalPort), 2000);
                 }
                 catch { }
             }

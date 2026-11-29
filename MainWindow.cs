@@ -176,6 +176,8 @@ namespace ScrcpyLauncher
         private int _imeProbeSeq = 0;
         private DateTime _lastChatBarClosedUtc = DateTime.MinValue;
         private DateTime _lastShareShotUtc = DateTime.MinValue;
+        private DateTime _lastQuestScanUtc = DateTime.MinValue;
+        private QuestEntry _lastQuestScannedEntry = null;
         private const uint RID_INPUT = 0x10000003;
         private const uint RIDEV_INPUTSINK = 0x00000100;
         private const uint RIM_TYPEMOUSE = 0;
@@ -186,6 +188,11 @@ namespace ScrcpyLauncher
         private List<AppItem> _allApps = new List<AppItem>();
         private string _appsLoadedForSerial = "";
         private string _activeDisplayId = "";
+        private int _mirrorSessionId = 0;
+        private bool _activeSessionUsesVd = false;
+        private Dictionary<string, string> _preVdDisplaySnapshot = null;
+        private int _preVdSpecW = 0;
+        private int _preVdSpecH = 0;
         private bool _isRefreshingDevices = false;
         private bool _isLoadingApps = false;
         private bool _isInitializing = true;
@@ -378,6 +385,10 @@ namespace ScrcpyLauncher
             ApplyLanguage();
 
             _controlClient = new ScrcpyControlClient(_adb);
+            _controlClient.ConnectionFaulted += (faultSessionId, reason) =>
+                Dispatcher.BeginInvoke(new Action(() => HandleControlConnectionFaulted(faultSessionId, reason)));
+            StorageHelper.OnStorageError += (err) =>
+                Dispatcher.BeginInvoke(new Action(() => AppendLog(err)));
             _hookEngine = new InputHookEngine(_controlClient);
             _hookEngine.StatusMessage += (msg) => Dispatcher.BeginInvoke(new Action(() => AppendLog(msg)));
             _hookEngine.CameraLockChanged += (locked) => Dispatcher.BeginInvoke(new Action(() =>
@@ -723,7 +734,7 @@ namespace ScrcpyLauncher
             AttachGuide(_btnExportCode, "g_expcode_t", "g_expcode_b");
             AttachGuide(_btnImportCode, "g_impcode_t", "g_impcode_b");
             _btnKmStart.Click += BtnKmStart_Click;
-            _btnKmStop.Click += (s, e) => StopKeymap();
+            _btnKmStop.Click += (s, e) => PauseKeymap();
             _btnKmEditOverlay.Click += BtnKmEditOverlay_Click;
             _btnKmAddKey.Click += BtnKmAddKey_Click;
             _btnKmDelKey.Click += BtnKmDelKey_Click;
@@ -1190,7 +1201,9 @@ namespace ScrcpyLauncher
             SetTextByName(root, "lblHintOp", Loc.T("lbl_hint_op"));
             SetTextByName(root, "lblHintSc", Loc.T("lbl_hint_sc"));
             _btnKmEditOverlay.Content = Loc.T("btn_edit_overlay");
-            _btnKmStart.Content = Loc.T("btn_km_reconnect");
+            _btnKmStart.Content = (_hookEngine != null && _hookEngine.IsActive && _hookEngine.IsPaused)
+                ? Loc.T("btn_km_resume")
+                : Loc.T("btn_km_reconnect");
             _btnKmStop.Content = Loc.T("btn_km_pause");
 
             SetTextByName(root, "txtKmSec3", Loc.T("km_sec3"));
@@ -1423,6 +1436,8 @@ namespace ScrcpyLauncher
 
         private async void OnLoaded(object sender, RoutedEventArgs e)
         {
+            if (!string.IsNullOrEmpty(StorageHelper.StartupWarning))
+                AppendLog(StorageHelper.StartupWarning);
             await UpdateScrcpyStatusAsync();
             await RefreshDevicesAsync(false);
             _deviceTimer.Start();
@@ -1533,6 +1548,7 @@ namespace ScrcpyLauncher
         {
             SetQuestHotKeyActive(false);
             _deviceTimer.Stop();
+            if (_batteryTimer != null) _batteryTimer.Stop();
             _recordTimer.Stop();
             _overlayTimer.Stop();
             StopKeymap();
@@ -1575,6 +1591,8 @@ namespace ScrcpyLauncher
                 _bdScrcpyStatus.ToolTip = _adb.ScrcpyDir;
                 _btnDownloadScrcpy.Visibility = Visibility.Collapsed;
                 AppendLog("[준비] scrcpy 경로 인식 완료: " + _adb.ScrcpyDir);
+                if (!string.IsNullOrEmpty(ver) && ScrcpyControlClient.IsExperimentalScrcpyVersion(ver))
+                    AppendLog("[안내] 미검증 또는 개발용 scrcpy 버전(" + ver + ")이 감지되었습니다. 제어 연결은 실험적 지원으로 동작합니다.");
             }
             else
             {
@@ -2220,8 +2238,10 @@ namespace ScrcpyLauncher
             _btnScreenshot.IsEnabled = _adb.IsValid && hasDevice;
             _btnRecordToggle.IsEnabled = recording || (_adb.IsValid && hasDevice);
             bool kmActive = _hookEngine != null && _hookEngine.IsActive;
-            _btnKmStart.IsEnabled = _adb.IsValid && hasDevice && running && !kmActive;
-            _btnKmStop.IsEnabled = kmActive;
+            bool kmPaused = kmActive && _hookEngine.IsPaused;
+            _btnKmStart.IsEnabled = _adb.IsValid && hasDevice && running && (!kmActive || kmPaused);
+            _btnKmStart.Content = kmPaused ? Loc.T("btn_km_resume") : Loc.T("btn_km_reconnect");
+            _btnKmStop.IsEnabled = kmActive && !kmPaused;
             _btnKmEditOverlay.IsEnabled = running && _activeProfile != null;
             bool isCustomProfile = _activeProfile != null && !_activeProfile.IsBuiltIn;
             if (_btnRenameProfile != null) _btnRenameProfile.IsEnabled = isCustomProfile;
@@ -2276,11 +2296,29 @@ namespace ScrcpyLauncher
 
             // Briefly wake device before launching scrcpy so touch input focus activates even if screen was off
             var dev = _cmbDevices.SelectedItem as DeviceInfo;
+            Dictionary<string, string> preVdSnap = null;
+            int myMirrorGen = ++_mirrorSessionId;
             if (dev != null && dev.State == "device")
             {
                 _btnStart.IsEnabled = false;
                 await _adb.WakeDeviceAsync(dev.Serial);
                 await Task.Delay(350);
+                if (useVd)
+                    preVdSnap = await _adb.GetDisplaySnapshotAsync(dev.Serial);
+            }
+
+            if (myMirrorGen != _mirrorSessionId)
+                return;
+
+            int specW = 0, specH = 0;
+            if (useVd)
+            {
+                var mSpec = Regex.Match((_cmbVdSpec.Text ?? "").Trim(), @"^(\d+)x(\d+)");
+                if (mSpec.Success)
+                {
+                    int.TryParse(mSpec.Groups[1].Value, out specW);
+                    int.TryParse(mSpec.Groups[2].Value, out specH);
+                }
             }
 
             string args = BuildScrcpyArguments(null);
@@ -2305,13 +2343,16 @@ namespace ScrcpyLauncher
                 psi.EnvironmentVariables["SDL_VIDEO_MINIMIZE_ON_FOCUS_LOSS"] = "0";
                 psi.EnvironmentVariables["SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS"] = "0";
 
-                _scrcpyProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                _scrcpyProcess.OutputDataReceived += (s, ev) => { if (ev.Data != null) HandleScrcpyOutput(ev.Data); };
-                _scrcpyProcess.ErrorDataReceived += (s, ev) => { if (ev.Data != null) HandleScrcpyOutput(ev.Data); };
-                _scrcpyProcess.Exited += (s, ev) =>
+                var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                _scrcpyProcess = proc;
+                proc.OutputDataReceived += (s, ev) => { if (ev.Data != null) HandleScrcpyOutput(ev.Data, myMirrorGen); };
+                proc.ErrorDataReceived += (s, ev) => { if (ev.Data != null) HandleScrcpyOutput(ev.Data, myMirrorGen); };
+                proc.Exited += (s, ev) =>
                 {
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
+                        if (!ReferenceEquals(_scrcpyProcess, proc)) return;
+                        ++_mirrorSessionId;
                         PersistTrackedWindowBounds();
                         AppendLog("[종료] scrcpy가 종료되었습니다.");
                         _bdFpsBadge.Visibility = Visibility.Collapsed;
@@ -2319,6 +2360,10 @@ namespace ScrcpyLauncher
                         StopKeymap();
                         HideFpsOverlay();
                         _activeDisplayId = "";
+                        _activeDisplayWidth = 0;
+                        _activeDisplayHeight = 0;
+                        _activeSessionUsesVd = false;
+                        _preVdDisplaySnapshot = null;
                         _scrcpyProcess = null;
                         UpdateUiStates();
                     }));
@@ -2333,10 +2378,16 @@ namespace ScrcpyLauncher
                                             _settings.LastWinH >= 200 &&
                                             IsBoundsOnAnyScreen(_settings.LastWinX, _settings.LastWinY, _settings.LastWinW, _settings.LastWinH));
                 _activeDisplayId = "";
+                _activeDisplayWidth = 0;
+                _activeDisplayHeight = 0;
+                _activeSessionUsesVd = useVd;
+                _preVdDisplaySnapshot = preVdSnap;
+                _preVdSpecW = specW;
+                _preVdSpecH = specH;
                 _autoKeymapTriggered = false;
-                _scrcpyProcess.Start();
-                _scrcpyProcess.BeginOutputReadLine();
-                _scrcpyProcess.BeginErrorReadLine();
+                proc.Start();
+                proc.BeginOutputReadLine();
+                proc.BeginErrorReadLine();
                 SetQuestHotKeyActive(IsOurOrMirrorWindowFocused());
                 _overlayTimer.Start();
                 UpdateUiStates();
@@ -2552,34 +2603,37 @@ namespace ScrcpyLauncher
                     StandardErrorEncoding = Encoding.UTF8
                 };
 
-                _recordProcess = new Process { StartInfo = psi, EnableRaisingEvents = true };
-                _recordProcess.OutputDataReceived += (s, ev) =>
+                var recProc = new Process { StartInfo = psi, EnableRaisingEvents = true };
+                string recPath = _currentRecordPath;
+                _recordProcess = recProc;
+                recProc.OutputDataReceived += (s, ev) =>
                 {
                     if (ev.Data != null && (ev.Data.IndexOf("Recording", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                             ev.Data.IndexOf("ERROR", StringComparison.OrdinalIgnoreCase) >= 0))
                         Dispatcher.BeginInvoke(new Action(() => AppendLog("[녹화] " + ev.Data)));
                 };
-                _recordProcess.ErrorDataReceived += (s, ev) =>
+                recProc.ErrorDataReceived += (s, ev) =>
                 {
                     if (ev.Data != null && ev.Data.IndexOf("ERROR", StringComparison.OrdinalIgnoreCase) >= 0)
                         Dispatcher.BeginInvoke(new Action(() => AppendLog("[녹화 오류] " + ev.Data)));
                 };
-                _recordProcess.Exited += (s, ev) =>
+                recProc.Exited += (s, ev) =>
                 {
                     Dispatcher.BeginInvoke(new Action(() =>
                     {
+                        if (!ReferenceEquals(_recordProcess, recProc)) return;
                         _recordTimer.Stop();
-                        if (File.Exists(_currentRecordPath) && new FileInfo(_currentRecordPath).Length > 0)
-                            AppendLog("[녹화] 저장 완료: " + _currentRecordPath);
+                        if (!string.IsNullOrEmpty(recPath) && File.Exists(recPath) && new FileInfo(recPath).Length > 0)
+                            AppendLog("[녹화] 저장 완료: " + recPath);
                         _recordProcess = null;
                         UpdateUiStates();
                     }));
                 };
 
                 _recordStartTime = DateTime.Now;
-                _recordProcess.Start();
-                _recordProcess.BeginOutputReadLine();
-                _recordProcess.BeginErrorReadLine();
+                recProc.Start();
+                recProc.BeginOutputReadLine();
+                recProc.BeginErrorReadLine();
                 _recordTimer.Start();
                 UpdateUiStates();
             }
@@ -2667,16 +2721,20 @@ namespace ScrcpyLauncher
             }
         }
 
-        private void HandleScrcpyOutput(string line)
+        private void HandleScrcpyOutput(string line, int mirrorGen)
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
+                if (mirrorGen != _mirrorSessionId) return;
+
                 var md = Regex.Match(line, @"New display:\s*(\d+)x(\d+).*\(id=(\d+)\)");
                 if (md.Success)
                 {
                     int w, h;
                     if (int.TryParse(md.Groups[1].Value, out w) && int.TryParse(md.Groups[2].Value, out h))
                     {
+                        if (_activeDisplayWidth > 0 && _activeDisplayHeight > 0 && (_activeDisplayWidth != w || _activeDisplayHeight != h))
+                            if (_hookEngine != null && _hookEngine.IsActive) _hookEngine.ReleaseAllTouchesForResize();
                         _activeDisplayWidth = w;
                         _activeDisplayHeight = h;
                         _controlClient.SetScreenSize(w, h);
@@ -2688,15 +2746,29 @@ namespace ScrcpyLauncher
                     var mt = Regex.Match(line, @"Texture.*:\s*(\d+)x(\d+)");
                     if (mt.Success)
                     {
-                        if (string.IsNullOrEmpty(_activeDisplayId))
+                        int w, h;
+                        if (int.TryParse(mt.Groups[1].Value, out w) && int.TryParse(mt.Groups[2].Value, out h))
                         {
-                            int w, h;
-                            if (int.TryParse(mt.Groups[1].Value, out w) && int.TryParse(mt.Groups[2].Value, out h))
+                            int newW = w, newH = h;
+                            if (!string.IsNullOrEmpty(_activeDisplayId) && _activeDisplayWidth > 0 && _activeDisplayHeight > 0)
                             {
-                                _activeDisplayWidth = w;
-                                _activeDisplayHeight = h;
-                                _controlClient.SetScreenSize(w, h);
+                                int longSide = Math.Max(_activeDisplayWidth, _activeDisplayHeight);
+                                int shortSide = Math.Min(_activeDisplayWidth, _activeDisplayHeight);
+                                bool landscape = (w >= h);
+                                newW = landscape ? longSide : shortSide;
+                                newH = landscape ? shortSide : longSide;
                             }
+
+                            // Release active touches in OLD coordinates BEFORE switching coordinate system on rotation/fold!
+                            if (_activeDisplayWidth > 0 && _activeDisplayHeight > 0 && (_activeDisplayWidth != newW || _activeDisplayHeight != newH))
+                            {
+                                if (_hookEngine != null && _hookEngine.IsActive)
+                                    _hookEngine.ReleaseAllTouchesForResize();
+                            }
+
+                            _activeDisplayWidth = newW;
+                            _activeDisplayHeight = newH;
+                            _controlClient.SetScreenSize(w, h);
                         }
 
                         // Auto-start keymap in Keymap mode, or in Gamepad mode if Keyboard Assist is checked
@@ -2881,9 +2953,12 @@ namespace ScrcpyLauncher
                     _hookEngine.CheckFocusSafety();
                 }
 
-                if (_keymapOverlay != null && (_keymapOverlay.IsEditMode || _keymapOverlay.HasActiveToast || (_hookEngine.IsActive && _chkKmHints.IsChecked == true)))
+                if (_keymapOverlay != null)
                 {
-                    _keymapOverlay.SyncToTargetWindow(targetHwnd, launcherHwnd, vidW, vidH);
+                    if (_keymapOverlay.IsEditMode || _keymapOverlay.HasActiveToast || (_hookEngine.IsActive && !_hookEngine.IsPaused && _chkKmHints.IsChecked == true))
+                        _keymapOverlay.SyncToTargetWindow(targetHwnd, launcherHwnd, vidW, vidH);
+                    else if (_keymapOverlay.IsVisible)
+                        _keymapOverlay.Hide();
                 }
             }
             catch
@@ -2993,11 +3068,65 @@ namespace ScrcpyLauncher
             }
             if (_activeProfile == null) return;
 
+            // Instant 0ms resume when paused (preserves active control socket + manual left-click routing!)
+            if (_hookEngine != null && _hookEngine.IsActive && _hookEngine.IsPaused && _controlClient != null && _controlClient.IsConnected)
+            {
+                SyncProfileFromUi();
+                _hookEngine.KeyboardOnlyAssist = (GetControlMode() == "gamepad");
+                _hookEngine.SetProfile(_activeProfile);
+                _hookEngine.SetPaused(false);
+                if (_keymapOverlay != null)
+                {
+                    _keymapOverlay.SetShowHints(_chkKmHints.IsChecked == true);
+                    _keymapOverlay.SetProfile(_activeProfile);
+                    _keymapOverlay.ShowToast("▶ 키 매핑 재개됨");
+                }
+                if (!_overlayTimer.IsEnabled) _overlayTimer.Start();
+                AppendLog("[키 매핑] 재개되었습니다.");
+                UpdateUiStates();
+                return;
+            }
+
+            int myMirrorGen = _mirrorSessionId;
+            var mirrorProc = _scrcpyProcess;
+
             _isConnectingKeymap = true;
             try
             {
                 SyncProfileFromUi();
                 _btnKmStart.IsEnabled = false;
+
+                // Virtual Display Fail-Safe: verify display_id before opening control socket so touches NEVER leak to main phone display (id=0)!
+                if (_activeSessionUsesVd && string.IsNullOrEmpty(_activeDisplayId))
+                {
+                    await Task.Delay(250);
+                    if (myMirrorGen != _mirrorSessionId || !ReferenceEquals(_scrcpyProcess, mirrorProc) || mirrorProc.HasExited)
+                        return;
+
+                    if (string.IsNullOrEmpty(_activeDisplayId))
+                    {
+                        var afterSnap = await _adb.GetDisplaySnapshotAsync(dev.Serial);
+                        if (myMirrorGen != _mirrorSessionId || !ReferenceEquals(_scrcpyProcess, mirrorProc) || mirrorProc.HasExited)
+                            return;
+
+                        int expW = _activeDisplayWidth > 0 ? _activeDisplayWidth : _preVdSpecW;
+                        int expH = _activeDisplayHeight > 0 ? _activeDisplayHeight : _preVdSpecH;
+                        string resolvedId = AdbService.ResolveNewVirtualDisplayId(_preVdDisplaySnapshot, afterSnap, expW, expH);
+                        if (!string.IsNullOrEmpty(resolvedId))
+                        {
+                            _activeDisplayId = resolvedId;
+                            AppendLog("[키 매핑] dumpsys display 대조로 가상 디스플레이 ID 확인됨: id=" + resolvedId);
+                        }
+                        else
+                        {
+                            AppendLog("[키 매핑 차단] 가상 디스플레이 ID를 확정하지 못했습니다. 본체 화면 오작동 방지를 위해 키 매핑을 시작하지 않습니다.");
+                            if (_keymapOverlay != null)
+                                _keymapOverlay.ShowToast("⚠ 가상 디스플레이 ID 미감지 — 키매핑 차단됨");
+                            return;
+                        }
+                    }
+                }
+
                 AppendLog("[키 매핑] 멀티터치 제어 소켓 연결 중...");
 
                 var res = await _controlClient.ConnectAsync(dev.Serial, _detectedScrcpyVersion, _activeDisplayId, _activeDisplayWidth, _activeDisplayHeight);
@@ -3005,8 +3134,30 @@ namespace ScrcpyLauncher
                 if (!res.Item1)
                     return;
 
-                if (_scrcpyProcess == null || _scrcpyProcess.HasExited)
+                // Verify mirroring session is still the SAME live process after async ConnectAsync (prevent orphan server!)
+                if (myMirrorGen != _mirrorSessionId || !ReferenceEquals(_scrcpyProcess, mirrorProc) || _scrcpyProcess == null || _scrcpyProcess.HasExited)
+                {
+                    AppendLog("[키 매핑] 미러링이 종료되어 연결된 제어 서버를 정리합니다.");
+                    await _controlClient.DisconnectAsync();
                     return;
+                }
+
+                // Post-connect sanity verification for Virtual Display: confirm display still exists!
+                if (_activeSessionUsesVd && !string.IsNullOrEmpty(_activeDisplayId))
+                {
+                    var postSnap = await _adb.GetDisplaySnapshotAsync(dev.Serial);
+                    if (myMirrorGen != _mirrorSessionId || !ReferenceEquals(_scrcpyProcess, mirrorProc) || _scrcpyProcess == null || _scrcpyProcess.HasExited)
+                    {
+                        await _controlClient.DisconnectAsync();
+                        return;
+                    }
+                    if (postSnap != null && postSnap.Count > 0 && !postSnap.ContainsKey(_activeDisplayId))
+                    {
+                        AppendLog("[키 매핑 차단] 가상 디스플레이(id=" + _activeDisplayId + ")가 종료되어 제어 연결을 해제합니다.");
+                        await _controlClient.DisconnectAsync();
+                        return;
+                    }
+                }
 
                 _scrcpyProcess.Refresh();
                 bool kbAssistOnly = (GetControlMode() == "gamepad");
@@ -3025,7 +3176,13 @@ namespace ScrcpyLauncher
                 _hookEngine.KeyboardOnlyAssist = kbAssistOnly;
                 _hookEngine.SetProfile(_activeProfile);
                 _hookEngine.SetTargetWindow(_scrcpyProcess.MainWindowHandle);
-                _hookEngine.Start();
+                int hookErr;
+                if (!_hookEngine.Start(out hookErr))
+                {
+                    AppendLog(string.Format("[키 매핑 오류] 저수준 입력 훅 설치 실패 (Win32 Error={0}) — 관리자 권한 창이나 보안 프로그램 간섭을 확인하세요.", hookErr));
+                    await _controlClient.DisconnectAsync();
+                    return;
+                }
 
                 if (_keymapOverlay == null)
                 {
@@ -3049,6 +3206,36 @@ namespace ScrcpyLauncher
                 _isConnectingKeymap = false;
                 UpdateUiStates();
             }
+        }
+
+        private void HandleControlConnectionFaulted(int faultSessionId, string reason)
+        {
+            int curSid = _controlClient != null ? _controlClient.CurrentSessionId : 0;
+            if (curSid != 0 && curSid != faultSessionId) return; // Stale fault from older session
+
+            if (_hookEngine != null)
+            {
+                _hookEngine.ResetLocalStateOnFault();
+                if (_hookEngine.IsActive) _hookEngine.Stop();
+            }
+            if (_cursorHider != null)
+                _cursorHider.HideSafe();
+            if (_keymapOverlay != null && !_keymapOverlay.IsEditMode && _scrcpyProcess != null && !_scrcpyProcess.HasExited)
+                _keymapOverlay.ShowToast("⚠ 제어 연결 끊김 — [수동 재연결]을 눌러주세요");
+            AppendLog("[제어 연결 단절] " + (string.IsNullOrEmpty(reason) ? "연결이 종료되었습니다." : reason));
+            UpdateUiStates();
+        }
+
+        private void PauseKeymap()
+        {
+            if (_hookEngine == null || !_hookEngine.IsActive || _hookEngine.IsPaused) return;
+            _hookEngine.SetPaused(true);
+            if (_cursorHider != null)
+                _cursorHider.HideSafe();
+            if (_keymapOverlay != null)
+                _keymapOverlay.ShowToast("⏸ 키 매핑 일시중지 (일반 클릭 가능)");
+            AppendLog("[키 매핑] 일시중지되었습니다. (일반 마우스 클릭은 유지됩니다)");
+            UpdateUiStates();
         }
 
         private void StopKeymap()
@@ -3338,13 +3525,11 @@ namespace ScrcpyLauncher
                 QuestOcrService.AppendToQuestLog(entry);
 
                 string skipToast = null;
-                for (int i = 0; i < _scannedQuests.Count; i++)
+                if (_lastQuestScannedEntry != null &&
+                    (DateTime.UtcNow - _lastQuestScanUtc).TotalMilliseconds < 1500 &&
+                    QuestOcrService.IsLikelyDuplicate(_lastQuestScannedEntry, entry))
                 {
-                    if (QuestOcrService.IsLikelyDuplicate(_scannedQuests[i], entry))
-                    {
-                        skipToast = Loc.F("q_dup_skip", _scannedQuests.Count, string.IsNullOrEmpty(entry.Title) ? entry.ObjectiveText : entry.Title);
-                        break;
-                    }
+                    skipToast = Loc.F("q_dup_skip", _scannedQuests.Count, string.IsNullOrEmpty(entry.Title) ? entry.ObjectiveText : entry.Title);
                 }
                 if (skipToast == null && _scannedQuests.Count >= 10)
                 {
@@ -3366,14 +3551,24 @@ namespace ScrcpyLauncher
                     return;
                 }
 
+                _lastQuestScanUtc = DateTime.UtcNow;
+                _lastQuestScannedEntry = entry;
                 _scannedQuests.Add(entry);
                 RefreshQuestPlannerUi();
+
+                int sameCount = 0;
+                for (int i = 0; i < _scannedQuests.Count; i++)
+                {
+                    if (QuestOcrService.IsLikelyDuplicate(_scannedQuests[i], entry))
+                        sameCount++;
+                }
 
                 string spPart = string.IsNullOrEmpty(entry.Species) ? "" : (" · " + entry.Species);
                 string actPart = (string.IsNullOrEmpty(entry.ActionType) || entry.ActionType == "기타") ? "" : (" " + entry.ActionType);
                 string wepPart = string.IsNullOrEmpty(entry.WeaponType) ? "" : (" (" + entry.WeaponType + ")");
-                string note = string.Format("[{0}/10] {1}{2}{3}{4}",
-                    _scannedQuests.Count, entry.Region, spPart, actPart, wepPart);
+                string dupPart = sameCount >= 2 ? string.Format(" · 동일 {0}개", sameCount) : "";
+                string note = string.Format("[{0}/10] {1}{2}{3}{4}{5}",
+                    _scannedQuests.Count, entry.Region, spPart, actPart, wepPart, dupPart);
                 if (_scannedQuests.Count >= 10)
                 {
                     bool nestFirst = _chkQuestNestFirst != null && _chkQuestNestFirst.IsChecked == true;
@@ -3822,10 +4017,24 @@ namespace ScrcpyLauncher
                 // In Pure Gamepad mode (--keyboard=disabled), lazily connect Zero-Encoder control socket on first F2 chat submit!
                 if (_controlClient != null && !_controlClient.IsConnected && GetControlMode() == "gamepad" && _adb.IsValid)
                 {
-                    var dev = _cmbDevices != null ? _cmbDevices.SelectedItem as DeviceInfo : null;
-                    if (dev != null && dev.State == "device")
+                    for (int w = 0; w < 30 && _isConnectingKeymap && !_controlClient.IsConnected; w++)
+                        await Task.Delay(100);
+                    if (!_controlClient.IsConnected && !_isConnectingKeymap)
                     {
-                        await _controlClient.ConnectAsync(dev.Serial, _detectedScrcpyVersion, _activeDisplayId, _activeDisplayWidth, _activeDisplayHeight);
+                        var dev = _cmbDevices != null ? _cmbDevices.SelectedItem as DeviceInfo : null;
+                        if (dev != null && dev.State == "device")
+                        {
+                            _isConnectingKeymap = true;
+                            try
+                            {
+                                await _controlClient.ConnectAsync(dev.Serial, _detectedScrcpyVersion, _activeDisplayId, _activeDisplayWidth, _activeDisplayHeight);
+                            }
+                            finally
+                            {
+                                _isConnectingKeymap = false;
+                                UpdateUiStates();
+                            }
+                        }
                     }
                 }
 
@@ -4230,6 +4439,12 @@ namespace ScrcpyLauncher
             catch { }
             finally
             {
+                ++_mirrorSessionId;
+                _activeDisplayId = "";
+                _activeDisplayWidth = 0;
+                _activeDisplayHeight = 0;
+                _activeSessionUsesVd = false;
+                _preVdDisplaySnapshot = null;
                 _scrcpyProcess = null;
                 _bdFpsBadge.Visibility = Visibility.Collapsed;
                 HideFpsOverlay();

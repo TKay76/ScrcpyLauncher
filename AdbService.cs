@@ -99,6 +99,7 @@ namespace ScrcpyLauncher
                         {
                             result.TimedOut = true;
                             try { proc.Kill(); } catch { }
+                            try { proc.WaitForExit(1000); } catch { }
                         }
                         else
                         {
@@ -126,8 +127,104 @@ namespace ScrcpyLauncher
             if (res.ExitCode == 0 && !string.IsNullOrWhiteSpace(res.StdOut))
             {
                 string firstLine = res.StdOut.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault() ?? "";
-                var m = Regex.Match(firstLine, @"scrcpy\s+([\d\.]+)");
+                var m = Regex.Match(firstLine, @"scrcpy\s+([^\s<>]+)");
                 if (m.Success) return "v" + m.Groups[1].Value;
+            }
+            return "";
+        }
+
+        public static Dictionary<string, string> ParseDisplaySnapshot(string dumpsysText)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (string.IsNullOrEmpty(dumpsysText)) return map;
+
+            string[] lines = dumpsysText.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            string curId = null;
+            var curInfo = new StringBuilder();
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i];
+                var mHead = Regex.Match(line, @"^\s*(?:Display|mDisplayId|displayId)\s*(?:=|:|#)?\s*(\d+)\b");
+                if (mHead.Success)
+                {
+                    if (!string.IsNullOrEmpty(curId))
+                        map[curId] = curInfo.ToString();
+                    curId = mHead.Groups[1].Value;
+                    curInfo.Clear();
+                    curInfo.Append(line.Trim());
+                    continue;
+                }
+                var mLogical = Regex.Match(line, @"^\s*Logical\s+Display\s+(\d+)\b", RegexOptions.IgnoreCase);
+                if (mLogical.Success)
+                {
+                    if (!string.IsNullOrEmpty(curId))
+                        map[curId] = curInfo.ToString();
+                    curId = mLogical.Groups[1].Value;
+                    curInfo.Clear();
+                    curInfo.Append(line.Trim());
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(curId) && curInfo.Length < 800)
+                {
+                    if (line.IndexOf("DisplayDeviceInfo", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        line.IndexOf("scrcpy", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        Regex.IsMatch(line, @"\d+\s*x\s*\d+"))
+                    {
+                        curInfo.Append(' ').Append(line.Trim());
+                    }
+                }
+            }
+            if (!string.IsNullOrEmpty(curId))
+                map[curId] = curInfo.ToString();
+
+            return map;
+        }
+
+        public async Task<Dictionary<string, string>> GetDisplaySnapshotAsync(string serial)
+        {
+            if (!IsValid || string.IsNullOrWhiteSpace(serial))
+                return new Dictionary<string, string>(StringComparer.Ordinal);
+            var res = await RunAsync(AdbPath, string.Format("-s \"{0}\" shell dumpsys display", serial), 2500);
+            return ParseDisplaySnapshot(res.StdOut);
+        }
+
+        public static string ResolveNewVirtualDisplayId(Dictionary<string, string> before, Dictionary<string, string> after, int expectedW, int expectedH)
+        {
+            if (after == null || after.Count == 0) return "";
+            var candidates = new List<KeyValuePair<string, string>>();
+            foreach (var kv in after)
+            {
+                if (kv.Key == "0") continue;
+                if (before == null || !before.ContainsKey(kv.Key))
+                    candidates.Add(kv);
+            }
+            if (candidates.Count == 0) return "";
+            if (candidates.Count == 1) return candidates[0].Key;
+
+            // Multiple new displays appeared simultaneously: disambiguate using scrcpy tag or expected dimensions
+            var byScrcpy = new List<KeyValuePair<string, string>>();
+            for (int i = 0; i < candidates.Count; i++)
+            {
+                if (!string.IsNullOrEmpty(candidates[i].Value) &&
+                    candidates[i].Value.IndexOf("scrcpy", StringComparison.OrdinalIgnoreCase) >= 0)
+                    byScrcpy.Add(candidates[i]);
+            }
+            if (byScrcpy.Count == 1) return byScrcpy[0].Key;
+
+            var pool = byScrcpy.Count > 1 ? byScrcpy : candidates;
+            if (expectedW > 0 && expectedH > 0)
+            {
+                string wh1 = expectedW + "x" + expectedH;
+                string wh2 = expectedH + "x" + expectedW;
+                var byDim = new List<KeyValuePair<string, string>>();
+                for (int i = 0; i < pool.Count; i++)
+                {
+                    string info = (pool[i].Value ?? "").Replace(" ", "");
+                    if (info.IndexOf(wh1, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        info.IndexOf(wh2, StringComparison.OrdinalIgnoreCase) >= 0)
+                        byDim.Add(pool[i]);
+                }
+                if (byDim.Count == 1) return byDim[0].Key;
             }
             return "";
         }

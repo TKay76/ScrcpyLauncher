@@ -66,7 +66,7 @@ namespace ScrcpyLauncher
         private static void InitTable()
         {
             // Window & Header
-            A("win_title", "HuntLink v2.0.5 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.5 — MHO PC Launcher", "HuntLink v2.0.5 — MHO PC ランチャー");
+            A("win_title", "HuntLink v2.0.6 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.6 — MHO PC Launcher", "HuntLink v2.0.6 — MHO PC ランチャー");
             A("scrcpy_checking", "scrcpy 확인 중...", "Checking scrcpy...", "scrcpy 確認中...");
             A("scrcpy_ready", "scrcpy 준비됨", "scrcpy Ready", "scrcpy 準備完了");
             A("scrcpy_ready_ver", "scrcpy {0} 준비됨", "scrcpy {0} Ready", "scrcpy {0} 準備完了");
@@ -348,6 +348,7 @@ namespace ScrcpyLauncher
             A("btn_edit_overlay", "화면에서 키 배치", "Edit Layout on Screen", "画面上でキー配置");
             A("btn_km_reconnect", "수동 재연결", "Reconnect", "手動再接続");
             A("btn_km_pause", "매핑 일시중지", "Pause Mapping", "マッピング停止");
+            A("btn_km_resume", "매핑 재개", "Resume Mapping", "マッピング再開");
 
             A("km_sec3", "매핑된 액션 키 목록 (누름/홀드 · 조합키 · 휠드래그 지원)", "Mapped Action Keys (Tap/Hold · Combos · Wheel Drag)", "アクションキー一覧 (長押し・組合せキー・ホイール対応)");
             A("hint_new_key", "클릭 후 키 누름", "Click & Press Key", "クリック後キー入力");

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace ScrcpyLauncher
 {
@@ -20,6 +21,7 @@ namespace ScrcpyLauncher
 
         private bool _active = false;
         private bool _isPaused = false;
+        private int _tickInProgress = 0;
 
         // Fixed multi-touch pointer slots (commercial Android emulator architecture: prevents ghost touches & pinch-zoom collisions!)
         private const long SLOT_JOYSTICK = 1;
@@ -59,6 +61,18 @@ namespace ScrcpyLauncher
                 _videoWidth = width;
                 _videoHeight = height;
             }
+        }
+
+        private double GetAspectScale()
+        {
+            int w = _videoWidth > 0 ? _videoWidth : (_client != null ? _client.ScreenWidth : 0);
+            int h = _videoHeight > 0 ? _videoHeight : (_client != null ? _client.ScreenHeight : 0);
+            if (w > 0 && h > 0)
+            {
+                double ratio = (double)w / h;
+                if (ratio >= 0.5 && ratio <= 3.0) return ratio;
+            }
+            return 16.0 / 9.0;
         }
 
         // Manual cursor touch when camera lock is OFF (routes through our SAME control socket to avoid 2-server MotionEvent conflicts!)
@@ -279,15 +293,35 @@ namespace ScrcpyLauncher
             _targetHwnd = hwnd;
         }
 
-        public void Start()
+        public bool Start()
         {
-            if (_active) return;
+            int err;
+            return Start(out err);
+        }
+
+        public bool Start(out int win32Error)
+        {
+            win32Error = 0;
+            if (_active) return true;
+
             using (var curProcess = Process.GetCurrentProcess())
             using (var curModule = curProcess.MainModule)
             {
                 IntPtr hMod = GetModuleHandle(curModule.ModuleName);
                 _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, hMod, 0);
+                if (_kbHook == IntPtr.Zero)
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    return false;
+                }
                 _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+                if (_mouseHook == IntPtr.Zero)
+                {
+                    win32Error = Marshal.GetLastWin32Error();
+                    UnhookWindowsHookEx(_kbHook);
+                    _kbHook = IntPtr.Zero;
+                    return false;
+                }
             }
             if (!_hiResTimerActive)
             {
@@ -295,6 +329,7 @@ namespace ScrcpyLauncher
             }
             _active = true;
             _tickTimer = new System.Threading.Timer(EngineTick, null, 8, 8);
+            return true;
         }
 
         public void Stop()
@@ -321,61 +356,69 @@ namespace ScrcpyLauncher
 
         private void EngineTick(object state)
         {
-            if (!_active || _profile == null || !_client.IsConnected) return;
-
-            DateTime now = DateTime.UtcNow;
-            lock (_stateLock)
+            if (!_active || _isPaused || _profile == null || !_client.IsConnected) return;
+            if (Interlocked.CompareExchange(ref _tickInProgress, 1, 0) != 0) return;
+            try
             {
-                // 1. Flush wheel-drag mouse delta (takes priority over camera while wheel key is held!)
-                if (_wheelTouchId != 0 && (_wheelAccumDx != 0 || _wheelAccumDy != 0))
+                DateTime now = DateTime.UtcNow;
+                lock (_stateLock)
                 {
-                    int wdx = _wheelAccumDx;
-                    int wdy = _wheelAccumDy;
-                    _wheelAccumDx = 0;
-                    _wheelAccumDy = 0;
-
-                    double nx = _wheelCurX + wdx * 12.0;
-                    double ny = _wheelCurY + wdy * 18.0;
-                    double offX = nx - _wheelOriginX;
-                    double offY = (ny - _wheelOriginY) / 1.778;
-                    double dist = Math.Sqrt(offX * offX + offY * offY);
-                    if (dist > _wheelRadius && dist > 0.001)
+                    // 1. Flush wheel-drag mouse delta (takes priority over camera while wheel key is held!)
+                    if (_wheelTouchId != 0 && (_wheelAccumDx != 0 || _wheelAccumDy != 0))
                     {
-                        double ratio = _wheelRadius / dist;
-                        nx = _wheelOriginX + offX * ratio;
-                        ny = _wheelOriginY + offY * ratio * 1.778;
-                    }
-                    _wheelCurX = Math.Max(100, Math.Min(9900, nx));
-                    _wheelCurY = Math.Max(100, Math.Min(9900, ny));
-                    _client.InjectTouch(2, _wheelTouchId, (int)Math.Round(_wheelCurX), (int)Math.Round(_wheelCurY));
-                }
+                        int wdx = _wheelAccumDx;
+                        int wdy = _wheelAccumDy;
+                        _wheelAccumDx = 0;
+                        _wheelAccumDy = 0;
 
-                // 2. Flush accumulated mouse camera delta at smooth ~125Hz (paused while wheel-dragging or gathering cooldown)
-                if (_cameraLocked && _wheelTouchId == 0 && (_camAccumDx != 0 || _camAccumDy != 0))
-                {
-                    if (now < _camSuppressUntilUtc)
+                        double aspect = GetAspectScale();
+                        double nx = _wheelCurX + wdx * 12.0;
+                        double ny = _wheelCurY + wdy * 18.0;
+                        double offX = nx - _wheelOriginX;
+                        double offY = (ny - _wheelOriginY) / aspect;
+                        double dist = Math.Sqrt(offX * offX + offY * offY);
+                        if (dist > _wheelRadius && dist > 0.001)
+                        {
+                            double ratio = _wheelRadius / dist;
+                            nx = _wheelOriginX + offX * ratio;
+                            ny = _wheelOriginY + offY * ratio * aspect;
+                        }
+                        _wheelCurX = Math.Max(100, Math.Min(9900, nx));
+                        _wheelCurY = Math.Max(100, Math.Min(9900, ny));
+                        _client.InjectTouch(2, _wheelTouchId, (int)Math.Round(_wheelCurX), (int)Math.Round(_wheelCurY));
+                    }
+
+                    // 2. Flush accumulated mouse camera delta at smooth ~125Hz (paused while wheel-dragging or gathering cooldown)
+                    if (_cameraLocked && _wheelTouchId == 0 && (_camAccumDx != 0 || _camAccumDy != 0))
                     {
-                        _camAccumDx = 0;
-                        _camAccumDy = 0;
+                        if (now < _camSuppressUntilUtc)
+                        {
+                            _camAccumDx = 0;
+                            _camAccumDy = 0;
+                        }
+                        else
+                        {
+                            int adx = _camAccumDx;
+                            int ady = _camAccumDy;
+                            _camAccumDx = 0;
+                            _camAccumDy = 0;
+                            FlushCameraDeltaLocked(adx, ady, now);
+                        }
                     }
-                    else
+
+                    // 3. 8ms Joystick tick (completes 100% snap after DOWN, handles 30Hz keep-alive, grace release & cooldown start)
+                    TickJoystickLocked(now);
+
+                    // 4. Auto-release camera finger after 500ms of mouse idle
+                    if (_camTouchId != 0 && (now - _lastCamMotionUtc).TotalMilliseconds >= 500.0)
                     {
-                        int adx = _camAccumDx;
-                        int ady = _camAccumDy;
-                        _camAccumDx = 0;
-                        _camAccumDy = 0;
-                        FlushCameraDeltaLocked(adx, ady, now);
+                        StopCameraFingerLocked();
                     }
                 }
-
-                // 3. 8ms Joystick tick (completes 100% snap after DOWN, handles 30Hz keep-alive, grace release & cooldown start)
-                TickJoystickLocked(now);
-
-                // 4. Auto-release camera finger after 500ms of mouse idle
-                if (_camTouchId != 0 && (now - _lastCamMotionUtc).TotalMilliseconds >= 500.0)
-                {
-                    StopCameraFingerLocked();
-                }
+            }
+            finally
+            {
+                Interlocked.Exchange(ref _tickInProgress, 0);
             }
         }
 
@@ -502,13 +545,50 @@ namespace ScrcpyLauncher
             ReleaseAllInputs();
         }
 
+        public void ReleaseAllTouchesForResize()
+        {
+            SetCameraLock(false);
+            ReleaseOrResetAllInputs(true);
+        }
+
+        public void ResetLocalStateOnFault()
+        {
+            bool wasLocked = _cameraLocked;
+            _cameraLocked = false;
+            try { ClipCursor(IntPtr.Zero); } catch { }
+            lock (_stateLock)
+            {
+                _camAccumDx = 0;
+                _camAccumDy = 0;
+            }
+            ReleaseOrResetAllInputs(false);
+            if (wasLocked && CameraLockChanged != null) CameraLockChanged(false);
+        }
+
+        public void SetPaused(bool paused)
+        {
+            if (!_active || _isPaused == paused) return;
+            _isPaused = paused;
+            if (_isPaused)
+            {
+                SetCameraLock(false);
+                ReleaseAllInputs();
+            }
+        }
+
         private void ReleaseAllInputs()
+        {
+            ReleaseOrResetAllInputs(true);
+        }
+
+        private void ReleaseOrResetAllInputs(bool emitTouchUp)
         {
             lock (_stateLock)
             {
                 if (_joyTouchId != 0)
                 {
-                    _client.InjectTouch(1, _joyTouchId, (int)Math.Round(_joyCurX), (int)Math.Round(_joyCurY));
+                    if (emitTouchUp)
+                        _client.InjectTouch(1, _joyTouchId, (int)Math.Round(_joyCurX), (int)Math.Round(_joyCurY));
                     _joyTouchId = 0;
                     _joyLastUpUtc = DateTime.UtcNow;
                 }
@@ -521,11 +601,15 @@ namespace ScrcpyLauncher
                 _joyActiveDx = 0;
                 _joyActiveDy = 0;
 
-                StopCameraFingerLocked();
+                if (emitTouchUp)
+                    StopCameraFingerLocked();
+                else
+                    _camTouchId = 0;
 
                 if (_wheelTouchId != 0)
                 {
-                    _client.InjectTouch(1, _wheelTouchId, (int)Math.Round(_wheelCurX), (int)Math.Round(_wheelCurY));
+                    if (emitTouchUp)
+                        _client.InjectTouch(1, _wheelTouchId, (int)Math.Round(_wheelCurX), (int)Math.Round(_wheelCurY));
                     _wheelTouchId = 0;
                     _wheelVk = 0;
                     _wheelAccumDx = 0;
@@ -534,30 +618,38 @@ namespace ScrcpyLauncher
 
                 if (_manualTouchId != 0)
                 {
-                    _client.InjectTouch(1, _manualTouchId, _manualLastX, _manualLastY);
+                    if (emitTouchUp)
+                        _client.InjectTouch(1, _manualTouchId, _manualLastX, _manualLastY);
                     _manualTouchId = 0;
                 }
 
-                foreach (var kv in _heldKeys)
+                if (emitTouchUp)
                 {
-                    _client.InjectTouch(1, kv.Value, kv.Key.X, kv.Key.Y);
+                    foreach (var kv in _heldKeys)
+                        _client.InjectTouch(1, kv.Value, kv.Key.X, kv.Key.Y);
                 }
                 _heldKeys.Clear();
                 _camToggleHeld = false;
                 _camToggleUsedAsModifier = false;
 
-                if (_leftTouchId != 0 && _profile != null)
+                if (_leftTouchId != 0)
                 {
-                    _client.InjectTouch(1, _leftTouchId, _profile.LeftClickX, _profile.LeftClickY);
+                    if (emitTouchUp && _profile != null)
+                        _client.InjectTouch(1, _leftTouchId, _profile.LeftClickX, _profile.LeftClickY);
                     _leftTouchId = 0;
                 }
-                if (_rightTouchId != 0 && _profile != null)
+                if (_rightTouchId != 0)
                 {
-                    _client.InjectTouch(1, _rightTouchId, _profile.RightClickX, _profile.RightClickY);
+                    if (emitTouchUp && _profile != null)
+                        _client.InjectTouch(1, _rightTouchId, _profile.RightClickX, _profile.RightClickY);
                     _rightTouchId = 0;
                 }
 
-                if (_escGatewayHeld) { _escGatewayHeld = false; _client.InjectBackOrScreenOn(1); }
+                if (_escGatewayHeld)
+                {
+                    _escGatewayHeld = false;
+                    if (emitTouchUp) _client.InjectBackOrScreenOn(1);
+                }
             }
         }
 
@@ -943,8 +1035,9 @@ namespace ScrcpyLauncher
             double rad = _profile.JoyRadius * scale;
 
             // Clamp safely inside [350..9650] so Shift sprint never touches Android system edge back/home gesture zones!
+            double aspect = GetAspectScale();
             tx = Math.Max(350, Math.Min(9650, _profile.JoyX + (dx / len) * rad));
-            ty = Math.Max(350, Math.Min(9650, _profile.JoyY + (dy / len) * rad * 1.778));
+            ty = Math.Max(350, Math.Min(9650, _profile.JoyY + (dy / len) * rad * aspect));
         }
 
         private void ApplyJoystickImmediateLocked(DateTime now)
@@ -995,8 +1088,9 @@ namespace ScrcpyLauncher
                         double plen = Math.Sqrt(perpDx * perpDx + perpDy * perpDy);
                         double scale = _joySprint && _profile.SprintScale > 1.0 ? _profile.SprintScale : 1.0;
                         double rad = _profile.JoyRadius * scale;
+                        double aspect = GetAspectScale();
                         double arcX = Math.Max(350, Math.Min(9650, _profile.JoyX + (perpDx / plen) * rad));
-                        double arcY = Math.Max(350, Math.Min(9650, _profile.JoyY + (perpDy / plen) * rad * 1.778));
+                        double arcY = Math.Max(350, Math.Min(9650, _profile.JoyY + (perpDy / plen) * rad * aspect));
                         _client.InjectTouch(2, _joyTouchId, (int)Math.Round(arcX), (int)Math.Round(arcY));
                     }
                 }
@@ -1141,7 +1235,7 @@ namespace ScrcpyLauncher
 
         public void OnRawMouseDelta(int dx, int dy)
         {
-            if (!_active || _profile == null || !_client.IsConnected || _targetHwnd == IntPtr.Zero)
+            if (!_active || _isPaused || _profile == null || !_client.IsConnected || _targetHwnd == IntPtr.Zero)
                 return;
             if (!_cameraLocked && _wheelTouchId == 0)
                 return;
@@ -1162,6 +1256,63 @@ namespace ScrcpyLauncher
                     _camAccumDy += dy;
                 }
             }
+        }
+
+        private bool HandleManualLeftMouse(int msg, MSLLHOOKSTRUCT ms)
+        {
+            int nx, ny;
+            if (msg == WM_LBUTTONDOWN && TryScreenToClientNorm(ms.pt.X, ms.pt.Y, out nx, out ny))
+            {
+                lock (_stateLock)
+                {
+                    _manualTouchId = SLOT_MANUAL;
+                    _manualDownX = nx;
+                    _manualDownY = ny;
+                    _manualLastX = nx;
+                    _manualLastY = ny;
+                    _manualDownUtc = DateTime.UtcNow;
+                    _client.InjectTouch(0, _manualTouchId, nx, ny);
+                }
+                return true;
+            }
+            if (msg == WM_MOUSEMOVE && _manualTouchId != 0)
+            {
+                if (TryScreenToClientNorm(ms.pt.X, ms.pt.Y, out nx, out ny, true))
+                {
+                    lock (_stateLock)
+                    {
+                        if (_manualTouchId != 0)
+                        {
+                            _manualLastX = nx;
+                            _manualLastY = ny;
+                            _client.InjectTouch(2, _manualTouchId, nx, ny);
+                        }
+                    }
+                }
+                return false;
+            }
+            if (msg == WM_LBUTTONUP && _manualTouchId != 0)
+            {
+                bool isCleanTap = false;
+                lock (_stateLock)
+                {
+                    if (_manualTouchId != 0)
+                    {
+                        _client.InjectTouch(1, _manualTouchId, _manualLastX, _manualLastY);
+                        _manualTouchId = 0;
+                        if (Math.Abs(_manualLastX - _manualDownX) <= 180 &&
+                            Math.Abs(_manualLastY - _manualDownY) <= 180 &&
+                            (DateTime.UtcNow - _manualDownUtc).TotalMilliseconds <= 650)
+                        {
+                            isCleanTap = true;
+                        }
+                    }
+                }
+                if (isCleanTap && UiTapCompleted != null)
+                    UiTapCompleted();
+                return true;
+            }
+            return false;
         }
 
         private IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
@@ -1212,6 +1363,14 @@ namespace ScrcpyLauncher
                             }
                         }
                     }
+                    return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+                }
+
+                // While paused, keep normal manual UI left-clicking (and auto-chat bar) alive under --mouse=disabled!
+                if (_isPaused)
+                {
+                    if (HandleManualLeftMouse(msg, ms))
+                        return (IntPtr)1;
                     return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
                 }
 
@@ -1427,58 +1586,8 @@ namespace ScrcpyLauncher
                     else
                     {
                         // Camera lock OFF: route client-area left clicks through our SINGLE control socket so scrcpy.exe never cancels WASD!
-                        int nx, ny;
-                        if (msg == WM_LBUTTONDOWN && TryScreenToClientNorm(ms.pt.X, ms.pt.Y, out nx, out ny))
-                        {
-                            lock (_stateLock)
-                            {
-                                _manualTouchId = SLOT_MANUAL;
-                                _manualDownX = nx;
-                                _manualDownY = ny;
-                                _manualLastX = nx;
-                                _manualLastY = ny;
-                                _manualDownUtc = DateTime.UtcNow;
-                                _client.InjectTouch(0, _manualTouchId, nx, ny);
-                            }
+                        if (HandleManualLeftMouse(msg, ms))
                             return (IntPtr)1;
-                        }
-                        else if (msg == WM_MOUSEMOVE && _manualTouchId != 0)
-                        {
-                            if (TryScreenToClientNorm(ms.pt.X, ms.pt.Y, out nx, out ny, true))
-                            {
-                                lock (_stateLock)
-                                {
-                                    if (_manualTouchId != 0)
-                                    {
-                                        _manualLastX = nx;
-                                        _manualLastY = ny;
-                                        _client.InjectTouch(2, _manualTouchId, nx, ny);
-                                    }
-                                }
-                            }
-                            // Let cursor move normally visually
-                        }
-                        else if (msg == WM_LBUTTONUP && _manualTouchId != 0)
-                        {
-                            bool isCleanTap = false;
-                            lock (_stateLock)
-                            {
-                                if (_manualTouchId != 0)
-                                {
-                                    _client.InjectTouch(1, _manualTouchId, _manualLastX, _manualLastY);
-                                    _manualTouchId = 0;
-                                    if (Math.Abs(_manualLastX - _manualDownX) <= 180 &&
-                                        Math.Abs(_manualLastY - _manualDownY) <= 180 &&
-                                        (DateTime.UtcNow - _manualDownUtc).TotalMilliseconds <= 650)
-                                    {
-                                        isCleanTap = true;
-                                    }
-                                }
-                            }
-                            if (isCleanTap && UiTapCompleted != null)
-                                UiTapCompleted();
-                            return (IntPtr)1;
-                        }
                     }
                 }
             }

@@ -23,6 +23,7 @@ namespace ScrcpyLauncher
         private bool _showHints = true;
         private double _hintOpacity = 1.0;
         private double _hintScale = 1.0;
+        private int _lastPhysX = int.MinValue, _lastPhysY = int.MinValue, _lastPhysW = 0, _lastPhysH = 0;
 
         public event Action ProfileEdited;
         public bool HasActiveToast { get { return _toastBanner.Visibility == Visibility.Visible; } }
@@ -31,6 +32,11 @@ namespace ScrcpyLauncher
         private const int WS_EX_TRANSPARENT = 0x00000020;
         private const int WS_EX_TOOLWINDOW = 0x00000080;
         private const int WS_EX_NOACTIVATE = 0x08000000;
+        private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+        private const uint SWP_NOACTIVATE = 0x0010;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
 
         [DllImport("user32.dll", SetLastError = true)]
         private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
@@ -283,22 +289,63 @@ namespace ScrcpyLauncher
                 }
             }
 
-            double w = vw / scale;
-            double h = vh / scale;
+            int physX = (int)Math.Round(pt.X + vx);
+            int physY = (int)Math.Round(pt.Y + vy);
+            int physW = (int)Math.Round(vw);
+            int physH = (int)Math.Round(vh);
+            if (physW <= 20 || physH <= 20) return;
+
+            bool wasVisible = IsVisible;
+            if (!wasVisible)
+            {
+                Left = physX / scale;
+                Top = physY / scale;
+                Width = physW / scale;
+                Height = physH / scale;
+                Show();
+            }
+
+            // Use this overlay window's own monitor DPI scale + physical SetWindowPos so mixed-DPI multi-monitor setups align 1:1
+            double myScaleX = scale, myScaleY = scale;
+            IntPtr overlayHwnd = IntPtr.Zero;
+            try
+            {
+                overlayHwnd = new WindowInteropHelper(this).Handle;
+                var src = PresentationSource.FromVisual(this);
+                if (src != null && src.CompositionTarget != null)
+                {
+                    myScaleX = src.CompositionTarget.TransformToDevice.M11;
+                    myScaleY = src.CompositionTarget.TransformToDevice.M22;
+                }
+                else if (overlayHwnd != IntPtr.Zero)
+                {
+                    uint myDpi = GetDpiForWindow(overlayHwnd);
+                    if (myDpi >= 96) { myScaleX = myDpi / 96.0; myScaleY = myDpi / 96.0; }
+                }
+            }
+            catch { }
+            if (myScaleX <= 0.1) myScaleX = 1.0;
+            if (myScaleY <= 0.1) myScaleY = 1.0;
+
+            double w = physW / myScaleX;
+            double h = physH / myScaleY;
             if (w <= 20 || h <= 20) return;
 
             bool sizeChanged = Math.Abs(Width - w) > 1 || Math.Abs(Height - h) > 1;
-            Left = (pt.X + vx) / scale;
-            Top = (pt.Y + vy) / scale;
+            bool physChanged = (_lastPhysX != physX || _lastPhysY != physY || _lastPhysW != physW || _lastPhysH != physH);
             Width = w;
             Height = h;
 
-            if (!IsVisible)
+            if (overlayHwnd != IntPtr.Zero && (!wasVisible || physChanged))
             {
-                Show();
-                Redraw();
+                SetWindowPos(overlayHwnd, HWND_TOPMOST, physX, physY, physW, physH, SWP_NOACTIVATE);
+                _lastPhysX = physX;
+                _lastPhysY = physY;
+                _lastPhysW = physW;
+                _lastPhysH = physH;
             }
-            else if (sizeChanged)
+
+            if (!wasVisible || sizeChanged)
             {
                 Redraw();
             }
@@ -540,23 +587,29 @@ namespace ScrcpyLauncher
 
         public void ShowAtScreenPoint(int screenX, int screenY, IntPtr targetHwnd)
         {
-            double scale = 1.0;
-            try
-            {
-                if (targetHwnd != IntPtr.Zero)
-                {
-                    uint dpi = GetDpiForWindow(targetHwnd);
-                    if (dpi >= 96) scale = dpi / 96.0;
-                }
-            }
-            catch { }
-
-            Left = (screenX / scale) - (Width / 2.0);
-            Top = (screenY / scale) - (Height / 2.0);
             if (!IsVisible) Show();
             var hwnd = new WindowInteropHelper(this).Handle;
             if (hwnd != IntPtr.Zero)
-                SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            {
+                double myScale = 1.0;
+                try
+                {
+                    var src = PresentationSource.FromVisual(this);
+                    if (src != null && src.CompositionTarget != null)
+                        myScale = src.CompositionTarget.TransformToDevice.M11;
+                    else
+                    {
+                        uint dpi = GetDpiForWindow(hwnd);
+                        if (dpi >= 96) myScale = dpi / 96.0;
+                    }
+                }
+                catch { }
+                if (myScale <= 0.1) myScale = 1.0;
+
+                int pxW = Math.Max(16, (int)Math.Round(Width * myScale));
+                int pxH = Math.Max(16, (int)Math.Round(Height * myScale));
+                SetWindowPos(hwnd, HWND_TOPMOST, screenX - pxW / 2, screenY - pxH / 2, pxW, pxH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            }
         }
 
         public void HideSafe()

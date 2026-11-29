@@ -160,7 +160,7 @@ namespace ScrcpyLauncher
 
         public static string GetSettingsPath()
         {
-            return Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "scrcpy_launcher_settings.json");
+            return Path.Combine(StorageHelper.DataDir, "scrcpy_launcher_settings.json");
         }
 
         public static LauncherSettings Load()
@@ -177,9 +177,9 @@ namespace ScrcpyLauncher
                         return loaded;
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // Ignore corrupted settings and fall back to defaults
+                StorageHelper.NotifyStorageError("설정 파일 로드 실패: " + ex.Message);
             }
             return new LauncherSettings();
         }
@@ -191,11 +191,161 @@ namespace ScrcpyLauncher
                 string path = GetSettingsPath();
                 var serializer = new JavaScriptSerializer();
                 string json = serializer.Serialize(this);
-                File.WriteAllText(path, json, new UTF8Encoding(false));
+                string err;
+                StorageHelper.WriteAllTextAtomic(path, json, new UTF8Encoding(false), out err);
+            }
+            catch (Exception ex)
+            {
+                StorageHelper.NotifyStorageError("설정 저장 실패: " + ex.Message);
+            }
+        }
+    }
+
+    public static class StorageHelper
+    {
+        private static readonly object _initLock = new object();
+        private static string _resolvedDataDir = null;
+
+        public static event Action<string> OnStorageError;
+        public static string StartupWarning { get; private set; }
+
+        internal static void NotifyStorageError(string msg)
+        {
+            if (OnStorageError != null && !string.IsNullOrEmpty(msg))
+            {
+                try { OnStorageError(msg); } catch { }
+            }
+        }
+
+        public static string DataDir
+        {
+            get
+            {
+                if (_resolvedDataDir != null) return _resolvedDataDir;
+                lock (_initLock)
+                {
+                    if (_resolvedDataDir == null)
+                        _resolvedDataDir = ResolveDataDir();
+                    return _resolvedDataDir;
+                }
+            }
+        }
+
+        public static bool ProbeDirectoryWritable(string dir)
+        {
+            if (string.IsNullOrEmpty(dir)) return false;
+            string tmp = Path.Combine(dir, ".huntlink_probe_" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
+            string moved = tmp + ".mv";
+            try
+            {
+                if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+                byte[] probe = Encoding.UTF8.GetBytes("ok");
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(probe, 0, probe.Length);
+                    fs.Flush(true);
+                }
+                if (File.Exists(moved)) File.Delete(moved);
+                File.Move(tmp, moved);
+                File.Delete(moved);
+                return true;
             }
             catch
             {
-                // Ignore save errors (e.g. read-only directory)
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                try { if (File.Exists(moved)) File.Delete(moved); } catch { }
+                return false;
+            }
+        }
+
+        private static bool HasAnyUserData(string dir)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return false;
+                return File.Exists(Path.Combine(dir, "scrcpy_launcher_settings.json")) ||
+                       File.Exists(Path.Combine(dir, "quests_active.json")) ||
+                       File.Exists(Path.Combine(dir, "quest_title_db.json")) ||
+                       (Directory.Exists(Path.Combine(dir, "keymaps")) && Directory.GetFiles(Path.Combine(dir, "keymaps"), "*.json").Length > 0);
+            }
+            catch { return false; }
+        }
+
+        private static string ResolveDataDir()
+        {
+            string exeDir = (AppDomain.CurrentDomain.BaseDirectory ?? "").TrimEnd('\\', '/');
+            if (string.IsNullOrEmpty(exeDir)) exeDir = Environment.CurrentDirectory;
+
+            string localApp = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "HuntLink");
+            string fallbackMarker = Path.Combine(localApp, "storage_fallback.marker");
+
+            bool exeWritable = ProbeDirectoryWritable(exeDir);
+            bool exeHasData = HasAnyUserData(exeDir);
+            bool localHasData = HasAnyUserData(localApp);
+            bool hasMarker = File.Exists(fallbackMarker);
+
+            if (exeWritable)
+            {
+                if (hasMarker && localHasData && !exeHasData)
+                {
+                    StartupWarning = "[저장소 안내] 이전 LocalAppData 폴백 데이터(" + localApp + ")를 계속 사용합니다. 포터블 폴더로 옮기려면 해당 파일을 실행 폴더로 복사한 뒤 storage_fallback.marker를 삭제하세요.";
+                    return localApp;
+                }
+                if (exeHasData && localHasData)
+                {
+                    StartupWarning = "[저장소 주의] 실행 폴더와 LocalAppData(" + localApp + ") 양쪽에 설정 데이터가 있습니다. 데이터 분기를 막기 위해 실행 폴더 데이터를 우선 사용합니다.";
+                }
+                return exeDir;
+            }
+
+            try
+            {
+                if (!Directory.Exists(localApp)) Directory.CreateDirectory(localApp);
+                string markerErr;
+                WriteAllTextAtomic(fallbackMarker, DateTime.UtcNow.ToString("o") + "|" + exeDir, new UTF8Encoding(false), out markerErr);
+            }
+            catch { }
+            StartupWarning = "[저장소] 실행 폴더에 쓰기 권한이 없어 사용자 데이터를 LocalAppData(" + localApp + ")에 저장합니다.";
+            return localApp;
+        }
+
+        public static bool WriteAllTextAtomic(string path, string content, Encoding encoding, out string error)
+        {
+            error = "";
+            if (string.IsNullOrEmpty(path))
+            {
+                error = "빈 파일 경로";
+                return false;
+            }
+            string tmp = path + ".tmp";
+            string bak = path + ".bak";
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && !Directory.Exists(dir))
+                    Directory.CreateDirectory(dir);
+
+                byte[] bytes = (encoding ?? new UTF8Encoding(false)).GetBytes(content ?? "");
+                using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))
+                {
+                    fs.Write(bytes, 0, bytes.Length);
+                    fs.Flush(true);
+                }
+
+                if (File.Exists(path))
+                    File.Replace(tmp, path, bak, true);
+                else
+                    File.Move(tmp, path);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+                NotifyStorageError(string.Format("[저장 오류] {0}: {1}", Path.GetFileName(path), ex.Message));
+                return false;
             }
         }
     }
