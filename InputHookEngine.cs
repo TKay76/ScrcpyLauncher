@@ -981,8 +981,8 @@ namespace ScrcpyLauncher
                         if (vk == 16 || vk == 17 || vk == 18 || (curMods & 5) != 0 || vk == 44 || (vk >= 173 && vk <= 183))
                             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
 
-                        // Pass HuntLink global hotkeys (F2=113, F7=118, F8=119, F12=123) to WM_HOTKEY
-                        if (curMods == 0 && (vk == 113 || vk == 118 || vk == 119 || vk == 123))
+                        // Pass HuntLink global hotkeys (F2=113, F7=118, F8=119, F9=120, F12=123) to WM_HOTKEY
+                        if (curMods == 0 && (vk == 113 || vk == 118 || vk == 119 || vk == 120 || vk == 123))
                             return CallNextHookEx(_kbHook, nCode, wParam, lParam);
 
                         // Bridge unmapped ESC -> Android Back (no auto-repeat so holding ESC never triggers Android long-press Back).

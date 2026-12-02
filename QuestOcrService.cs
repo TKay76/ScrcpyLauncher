@@ -634,18 +634,58 @@ namespace ScrcpyLauncher
                 {
                     var items = kv.Value;
                     string monName = !string.IsNullOrEmpty(items[0].TargetMonster) ? items[0].TargetMonster : "인스턴스";
-                    allGroups.Add(new QuestPlanGroup
+                    var capList = items.Where(x => x.ActionType == "포획").ToList();
+                    var slayList = items.Where(x => x.ActionType == "토벌").ToList();
+                    var huntList = items.Where(x => x.ActionType != "포획" && x.ActionType != "토벌").ToList();
+
+                    if (capList.Count > 0 && slayList.Count > 0)
                     {
-                        Header = string.Format("[둥지 - {0}]  ★사냥  — {1}개", monName, items.Count),
-                        RegionTitle = "둥지",
-                        SpeciesTitle = monName,
-                        ActionBadge = "★사냥",
-                        WeaponBadge = "",
-                        TargetMonsters = "",
-                        Tip = "",
-                        IsNestGroup = true,
-                        Quests = items
-                    });
+                        var capCombined = new List<QuestEntry>(capList);
+                        capCombined.AddRange(huntList);
+                        allGroups.Add(new QuestPlanGroup
+                        {
+                            Header = string.Format("[둥지 - {0}]  ★포획  — {1}개", monName, capCombined.Count),
+                            RegionTitle = "둥지",
+                            SpeciesTitle = monName,
+                            ActionBadge = "★포획",
+                            WeaponBadge = "",
+                            TargetMonsters = "",
+                            Tip = "",
+                            IsNestGroup = true,
+                            Quests = capCombined
+                        });
+
+                        var slayCombined = new List<QuestEntry>(slayList);
+                        slayCombined.AddRange(huntList);
+                        allGroups.Add(new QuestPlanGroup
+                        {
+                            Header = string.Format("[둥지 - {0}]  ★토벌  — {1}개", monName, slayCombined.Count),
+                            RegionTitle = "둥지",
+                            SpeciesTitle = monName,
+                            ActionBadge = "★토벌",
+                            WeaponBadge = "",
+                            TargetMonsters = "",
+                            Tip = "",
+                            IsNestGroup = true,
+                            Quests = slayCombined
+                        });
+                    }
+                    else
+                    {
+                        string badge = capList.Count > 0 ? "★포획" : (slayList.Count > 0 ? "★토벌" : "★사냥");
+                        allGroups.Add(new QuestPlanGroup
+                        {
+                            Header = string.Format("[둥지 - {0}]  {1}  — {2}개", monName, badge, items.Count),
+                            RegionTitle = "둥지",
+                            SpeciesTitle = monName,
+                            ActionBadge = badge,
+                            WeaponBadge = "",
+                            TargetMonsters = "",
+                            Tip = "",
+                            IsNestGroup = true,
+                            Quests = items
+                        });
+                    }
                 }
             }
 

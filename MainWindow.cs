@@ -161,14 +161,17 @@ namespace ScrcpyLauncher
         private const int HOTKEY_SCREENSHOT = 9002;
         private const int HOTKEY_CHAT = 9003;
         private const int HOTKEY_QUEST_BATCH = 9004;
+        private const int HOTKEY_SCREENSHOT_ALT = 9005;
         private const uint VK_F2 = 0x71;
         private const uint VK_F7 = 0x76;
         private const uint VK_F8 = 0x77;
+        private const uint VK_F9 = 0x78;
         private const uint VK_F12 = 0x7B;
         private const uint RIM_TYPEHID = 2;
         private bool _questHotKeyRegistered = false;
         private bool _questBatchHotKeyRegistered = false;
         private bool _screenshotHotKeyRegistered = false;
+        private bool _screenshotAltHotKeyRegistered = false;
         private bool _chatHotKeyRegistered = false;
         private ChatInputWindow _chatWindow;
         private bool _isCapturingScreenshot = false;
@@ -1360,7 +1363,7 @@ namespace ScrcpyLauncher
                     var _ = ScanQuestListBatchAsync();
                     return IntPtr.Zero;
                 }
-                if (id == HOTKEY_SCREENSHOT)
+                if (id == HOTKEY_SCREENSHOT || id == HOTKEY_SCREENSHOT_ALT)
                 {
                     handled = true;
                     if (_scrcpyProcess != null && !_scrcpyProcess.HasExited)
@@ -1513,7 +1516,9 @@ namespace ScrcpyLauncher
                     if (!_questBatchHotKeyRegistered)
                         _questBatchHotKeyRegistered = RegisterHotKey(hwnd, HOTKEY_QUEST_BATCH, 0, VK_F7);
                     if (!_screenshotHotKeyRegistered)
-                        _screenshotHotKeyRegistered = RegisterHotKey(hwnd, HOTKEY_SCREENSHOT, 0, VK_F12);
+                        _screenshotHotKeyRegistered = RegisterHotKey(hwnd, HOTKEY_SCREENSHOT, 0, VK_F9);
+                    if (!_screenshotAltHotKeyRegistered)
+                        _screenshotAltHotKeyRegistered = RegisterHotKey(hwnd, HOTKEY_SCREENSHOT_ALT, 0, VK_F12);
                     if (!_chatHotKeyRegistered)
                         _chatHotKeyRegistered = RegisterHotKey(hwnd, HOTKEY_CHAT, 0, VK_F2);
                 }
@@ -1533,6 +1538,11 @@ namespace ScrcpyLauncher
                     {
                         UnregisterHotKey(hwnd, HOTKEY_SCREENSHOT);
                         _screenshotHotKeyRegistered = false;
+                    }
+                    if (_screenshotAltHotKeyRegistered)
+                    {
+                        UnregisterHotKey(hwnd, HOTKEY_SCREENSHOT_ALT);
+                        _screenshotAltHotKeyRegistered = false;
                     }
                     if (_chatHotKeyRegistered)
                     {
@@ -4027,7 +4037,9 @@ namespace ScrcpyLauncher
                             _isConnectingKeymap = true;
                             try
                             {
-                                await _controlClient.ConnectAsync(dev.Serial, _detectedScrcpyVersion, _activeDisplayId, _activeDisplayWidth, _activeDisplayHeight);
+                                var connRes = await _controlClient.ConnectAsync(dev.Serial, _detectedScrcpyVersion, _activeDisplayId, _activeDisplayWidth, _activeDisplayHeight);
+                                if (!connRes.Item1)
+                                    AppendLog("[채팅·검색 오류] 제어 소켓 연결 실패: " + connRes.Item2);
                             }
                             finally
                             {
@@ -4053,6 +4065,12 @@ namespace ScrcpyLauncher
                         AppendLog("[채팅·검색] 전송 완료: " + text);
                         return;
                     }
+                }
+
+                if (GetControlMode() != "normal")
+                {
+                    AppendLog("[채팅·검색 오류] 제어 소켓이 연결되지 않아 전송할 수 없습니다. [수동 재연결] 후 다시 시도해 주세요.");
+                    return;
                 }
 
                 // Fallback for Gamepad / Normal mode (when auxiliary control client is not connected):

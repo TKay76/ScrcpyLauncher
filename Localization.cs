@@ -66,7 +66,7 @@ namespace ScrcpyLauncher
         private static void InitTable()
         {
             // Window & Header
-            A("win_title", "HuntLink v2.0.6 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.6 — MHO PC Launcher", "HuntLink v2.0.6 — MHO PC ランチャー");
+            A("win_title", "HuntLink v2.0.7 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.7 — MHO PC Launcher", "HuntLink v2.0.7 — MHO PC ランチャー");
             A("scrcpy_checking", "scrcpy 확인 중...", "Checking scrcpy...", "scrcpy 確認中...");
             A("scrcpy_ready", "scrcpy 준비됨", "scrcpy Ready", "scrcpy 準備完了");
             A("scrcpy_ready_ver", "scrcpy {0} 준비됨", "scrcpy {0} Ready", "scrcpy {0} 準備完了");
@@ -87,7 +87,7 @@ namespace ScrcpyLauncher
             A("mode_nm_sub", "일반 터치 · 마우스 · 영상 시청", "Standard Touch · Mouse · Viewing", "通常タッチ · マウス · 視聴");
 
             A("summary_km", "적용 프리셋: {0}  ·  시점 토글: {1}  ·  F1: 힌트  ·  F2: 채팅(한글)", "Preset: {0}  ·  Look Toggle: {1}  ·  F1: Hints  ·  F2: Chat", "プリセット: {0}  ·  視点切替: {1}  ·  F1: ヒント  ·  F2: チャット");
-            A("summary_gp", "게임패드 모드: UHID 물리 컨트롤러(-G) 자동 활성화 · 우클릭 뒤로가기 방지", "Gamepad Mode: UHID Controller (-G) active · Right-click Back disabled", "ゲームパッドモード: UHID コントローラー(-G)有効 · 右クリック戻る防止");
+            A("summary_gp", "게임패드 모드: UHID 컨트롤러(-G) 활성 · 우클릭 뒤로가기 방지 · F2: 채팅(한글/영문)", "Gamepad Mode: UHID Controller (-G) active · Right-click Back disabled · F2: Chat", "ゲームパッドモード: UHID コントローラー(-G)有効 · 右クリック戻る防止 · F2: チャット");
             A("summary_nm", "일반 미러링 모드: 스마트폰 화면을 일반 마우스와 키보드로 조작합니다.", "Standard Mode: Control Android normally with mouse & keyboard.", "通常モード: 通常のマウスとキーボードで操作します。");
 
             // Tabs / Sidebar Navigation
@@ -173,7 +173,7 @@ namespace ScrcpyLauncher
             A("g_setup_t", "스마트폰 최초 연결 방법", "Initial Android Setup Guide", "スマホ初期接続ガイド");
             A("g_setup_b", "개발자 옵션 활성화, USB 디버깅 켜기, 무선 디버깅 연결 방법을 처음 사용하는 분도 따라할 수 있게 단계별로 안내합니다.", "Step-by-step guide to enabling Developer Options, USB Debugging, and Wireless Debugging.", "開発者向けオプション、USBデバッグ、ワイヤレスデバッグの有効化手順をわかりやすく案内します。");
             A("g_short_t", "실행 중 단축키 안내", "Active Shortcuts Guide", "実行中ショートカット一覧");
-            A("g_short_b", "전체화면 전환(Alt+F), 폰 화면 끄기/켜기(Alt+O / Alt+Shift+O), FPS 표시(Alt+I) 등 유용한 단축키를 확인합니다.", "View useful shortcuts such as Fullscreen (Alt+F), Screen Off/On (Alt+O / Alt+Shift+O), F2 Chat, F7/F8 Quest Scan, and F12 Screenshot.", "フルスクリーン(Alt+F)、端末画面オフ/オン(Alt+O / Alt+Shift+O)、F2チャット、F7/F8クエスト収集などのショートカットを確認します。");
+            A("g_short_b", "전체화면(Alt+F), 폰 화면 끄기/켜기(Alt+O / Alt+Shift+O), F2 채팅, F7/F8 퀘스트 수집, F9 캡처 등 단축키를 확인합니다.", "View useful shortcuts such as Fullscreen (Alt+F), Screen Off/On (Alt+O / Alt+Shift+O), F2 Chat, F7/F8 Quest Scan, and F9 Screenshot.", "フルスクリーン(Alt+F)、端末画面オフ/オン(Alt+O / Alt+Shift+O)、F2チャット、F7/F8クエスト収集、F9スクショ等のショートカットを確認します。");
             A("g_u2w_t", "유선 → 무선 전환", "Switch USB → Wi-Fi", "有線 → 無線切替");
             A("g_u2w_b", "USB로 연결된 상태에서 클릭하면 폰의 Wi-Fi IP를 자동 조회해 무선 연결로 바꿔줍니다. 완료 후 케이블을 뽑고 충전기를 연결할 수 있습니다.", "While connected via USB, automatically detects the device's Wi-Fi IP and switches to wireless ADB so you can unplug the cable.", "USB接続中にクリックすると端末のWi-Fi IPを自動取得して無線接続へ切り替えます。完了後はケーブルを抜いてプレイ可能です。");
             A("g_discw_t", "무선 연결 해제", "Disconnect Wi-Fi ADB", "無線接続を解除");
@@ -459,7 +459,7 @@ namespace ScrcpyLauncher
                 "• F2  :  미니 한글 채팅창 열기 (한글 입력 후 Enter로 즉시 전송 · 전 모드 지원)\n" +
                 "• F7  :  퀘스트 왼쪽 목록 일괄 스캔 (최대 7개 한 방 수집)\n" +
                 "• F8  :  현재 선택한 퀘스트 1개 수집 및 자동 학습\n" +
-                "• F12 / Xbox Share  :  즉시 화면 캡처 (.png)\n" +
+                "• F9 (보조 F12) / Xbox Share  :  즉시 화면 캡처 (.png)\n" +
                 "• Ctrl + F1 ~ F9  :  무기별 프로파일 즉시 전환\n" +
                 "• Alt + F  :  전체화면 전환\n" +
                 "• Alt + O  /  Alt + Shift + O  :  폰 화면 끄기 / 켜기\n" +
@@ -473,7 +473,7 @@ namespace ScrcpyLauncher
                 "• F2  :  Open Mini Chat Bar (Type & Enter to send · Works in all modes)\n" +
                 "• F7  :  Batch Scan Left Quest List (Up to 7 quests at once)\n" +
                 "• F8  :  Scan Selected Quest & Auto-Learn (Quest Planner)\n" +
-                "• F12 / Xbox Share  :  Instant Screenshot (.png)\n" +
+                "• F9 (Alt: F12) / Xbox Share  :  Instant Screenshot (.png)\n" +
                 "• Ctrl + F1 ~ F9  :  Instant Profile Switch (Per-Weapon)\n" +
                 "• Alt + F  :  Toggle Fullscreen\n" +
                 "• Alt + O  /  Alt + Shift + O  :  Turn Phone Screen Off / On\n" +
@@ -487,7 +487,7 @@ namespace ScrcpyLauncher
                 "• F2  :  ミニチャット欄を開く (入力してEnterで送信・全モード対応)\n" +
                 "• F7  :  クエスト左リスト一括スキャン (最大7件まとめて収集)\n" +
                 "• F8  :  選択中クエストを1件収集・自動学習 (クエスト整理)\n" +
-                "• F12 / Xbox Share  :  即時スクリーンショット (.png)\n" +
+                "• F9 (予備 F12) / Xbox Share  :  即時スクリーンショット (.png)\n" +
                 "• Ctrl + F1 ~ F9  :  武器別プロファイル即時切替\n" +
                 "• Alt + F  :  フルスクリーン切替\n" +
                 "• Alt + O  /  Alt + Shift + O  :  端末画面オフ / オン\n" +
