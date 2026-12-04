@@ -328,7 +328,7 @@ namespace ScrcpyLauncher
                 try { timeBeginPeriod(1); _hiResTimerActive = true; } catch { }
             }
             _active = true;
-            _tickTimer = new System.Threading.Timer(EngineTick, null, 8, 8);
+            _tickTimer = new System.Threading.Timer(EngineTick, null, 5, 5);
             return true;
         }
 

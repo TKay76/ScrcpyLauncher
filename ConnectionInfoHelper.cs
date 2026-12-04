@@ -398,7 +398,7 @@ namespace ScrcpyLauncher
 
             try
             {
-                var res = await adb.RunAsync(adb.AdbPath, string.Format("-s \"{0}\" shell \"dumpsys battery; echo ===THERM===; dumpsys thermalservice 2>/dev/null\"", dev.Serial), 3000);
+                var res = await adb.RunAsync(adb.AdbPath, string.Format("-s \"{0}\" shell \"dumpsys battery | head -n 28; echo ===THERM===; dumpsys thermalservice 2>/dev/null\"", dev.Serial), 3000);
                 return ParseBatteryAndThermal(res.StdOut ?? "");
             }
             catch

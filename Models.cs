@@ -114,6 +114,7 @@ namespace ScrcpyLauncher
         public string VideoEncoder { get; set; }
         public int VideoBufferMs { get; set; }
         public bool AutoChatBarOnInput { get; set; }
+        public bool RawPcmAudio { get; set; }
 
         public LauncherSettings()
         {
@@ -156,6 +157,7 @@ namespace ScrcpyLauncher
             ExtraScrcpyArgs = "";
             SelectedVisualPreset = "1080p";
             AutoChatBarOnInput = true;
+            RawPcmAudio = true;
         }
 
         public static string GetSettingsPath()

@@ -125,61 +125,65 @@ namespace ScrcpyLauncher
             public string Species;
             public bool IsRadiant;
             public string[] Regions;
+            public string PrimaryWeakness;
+            public string SubWeakness;
+            public string WeakParts;
+            public string SpecialEncounter;
         }
 
         // Cross-verified across Game8, Gamerch, GameWith, and MHOBuilds
         public static readonly MonsterDef[] MonsterCatalog = new[]
         {
             // 아룡종
-            new MonsterDef { Name = "도스쟈그라스", Species = "아룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "찬란한 군도" } },
-            new MonsterDef { Name = "도스기르오스", Species = "아룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "부패의 심연" } },
-            new MonsterDef { Name = "토비카가치", Species = "아룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "찬란한 군도" } },
-            new MonsterDef { Name = "오도가론", Species = "아룡종", IsRadiant = false, Regions = new[] { "부패의 심연", "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 도스쟈그라스", Species = "아룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "부패의 심연", "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 도스기르오스", Species = "아룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "부패의 심연" } },
-            new MonsterDef { Name = "융광종 토비카가치", Species = "아룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "부패의 심연" } },
-            new MonsterDef { Name = "융광종 오도가론", Species = "아룡종", IsRadiant = true, Regions = new[] { "부패의 심연", "찬란한 군도" } },
+            new MonsterDef { Name = "도스쟈그라스", Species = "아룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "찬란한 군도" }, PrimaryWeakness = "불", SubWeakness = "번개·얼음", WeakParts = "머리·배" },
+            new MonsterDef { Name = "도스기르오스", Species = "아룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "부패의 심연" }, PrimaryWeakness = "물", SubWeakness = "불·얼음", WeakParts = "머리" },
+            new MonsterDef { Name = "토비카가치", Species = "아룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "찬란한 군도" }, PrimaryWeakness = "물", SubWeakness = "불·얼음", WeakParts = "머리·꼬리" },
+            new MonsterDef { Name = "오도가론", Species = "아룡종", IsRadiant = false, Regions = new[] { "부패의 심연", "찬란한 군도" }, PrimaryWeakness = "얼음", SubWeakness = "번개", WeakParts = "머리·앞다리" },
+            new MonsterDef { Name = "융광종 도스쟈그라스", Species = "아룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "부패의 심연", "찬란한 군도" }, PrimaryWeakness = "불", SubWeakness = "번개·얼음", WeakParts = "머리·배" },
+            new MonsterDef { Name = "융광종 도스기르오스", Species = "아룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "부패의 심연" }, PrimaryWeakness = "물", SubWeakness = "불·얼음", WeakParts = "머리" },
+            new MonsterDef { Name = "융광종 토비카가치", Species = "아룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "부패의 심연" }, PrimaryWeakness = "물", SubWeakness = "불·얼음", WeakParts = "머리·꼬리" },
+            new MonsterDef { Name = "융광종 오도가론", Species = "아룡종", IsRadiant = true, Regions = new[] { "부패의 심연", "찬란한 군도" }, PrimaryWeakness = "얼음", SubWeakness = "번개", WeakParts = "머리·앞다리" },
 
             // 조룡종
-            new MonsterDef { Name = "쿠루루야크", Species = "조룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원" } },
-            new MonsterDef { Name = "푸케푸케", Species = "조룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원", "찬란한 군도" } },
-            new MonsterDef { Name = "치치야크", Species = "조룡종", IsRadiant = false, Regions = new[] { "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 쿠루루야크", Species = "조룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연" } },
-            new MonsterDef { Name = "융광종 푸케푸케", Species = "조룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연", "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 치치야크", Species = "조룡종", IsRadiant = true, Regions = new[] { "찬란한 군도" } },
+            new MonsterDef { Name = "쿠루루야크", Species = "조룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원" }, PrimaryWeakness = "물", SubWeakness = "불·번개·얼음", WeakParts = "머리" },
+            new MonsterDef { Name = "푸케푸케", Species = "조룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원", "찬란한 군도" }, PrimaryWeakness = "번개", SubWeakness = "불·얼음", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "치치야크", Species = "조룡종", IsRadiant = false, Regions = new[] { "찬란한 군도" }, PrimaryWeakness = "번개·얼음", SubWeakness = "", WeakParts = "머리(발광기관)" },
+            new MonsterDef { Name = "융광종 쿠루루야크", Species = "조룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연" }, PrimaryWeakness = "물", SubWeakness = "불·번개·얼음", WeakParts = "머리" },
+            new MonsterDef { Name = "융광종 푸케푸케", Species = "조룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연", "찬란한 군도" }, PrimaryWeakness = "번개", SubWeakness = "불·얼음", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "융광종 치치야크", Species = "조룡종", IsRadiant = true, Regions = new[] { "찬란한 군도" }, PrimaryWeakness = "번개·얼음", SubWeakness = "", WeakParts = "머리(발광기관)" },
 
             // 어룡종
-            new MonsterDef { Name = "쥬라토도스", Species = "어룡종", IsRadiant = false, Regions = new[] { "열사 평원" } },
-            new MonsterDef { Name = "융광종 쥬라토도스", Species = "어룡종", IsRadiant = true, Regions = new[] { "열사 평원" } },
+            new MonsterDef { Name = "쥬라토도스", Species = "어룡종", IsRadiant = false, Regions = new[] { "열사 평원" }, PrimaryWeakness = "번개", SubWeakness = "물(진흙)", WeakParts = "머리" },
+            new MonsterDef { Name = "융광종 쥬라토도스", Species = "어룡종", IsRadiant = true, Regions = new[] { "열사 평원" }, PrimaryWeakness = "번개", SubWeakness = "물(진흙)", WeakParts = "머리" },
 
             // 수룡종
-            new MonsterDef { Name = "볼보로스", Species = "수룡종", IsRadiant = false, Regions = new[] { "열사 평원" } },
-            new MonsterDef { Name = "안쟈나프", Species = "수룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원", "찬란한 군도" } },
-            new MonsterDef { Name = "라도발킨", Species = "수룡종", IsRadiant = false, Regions = new[] { "부패의 심연" } },
-            new MonsterDef { Name = "융광종 볼보로스", Species = "수룡종", IsRadiant = true, Regions = new[] { "열사 평원" } },
-            new MonsterDef { Name = "융광종 안쟈나프", Species = "수룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연", "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 라도발킨", Species = "수룡종", IsRadiant = true, Regions = new[] { "부패의 심연" } },
+            new MonsterDef { Name = "볼보로스", Species = "수룡종", IsRadiant = false, Regions = new[] { "열사 평원" }, PrimaryWeakness = "불", SubWeakness = "얼음·물(진흙)", WeakParts = "앞다리·꼬리" },
+            new MonsterDef { Name = "안쟈나프", Species = "수룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원", "찬란한 군도" }, PrimaryWeakness = "물", SubWeakness = "번개·얼음", WeakParts = "머리·목·꼬리" },
+            new MonsterDef { Name = "라도발킨", Species = "수룡종", IsRadiant = false, Regions = new[] { "부패의 심연" }, PrimaryWeakness = "용", SubWeakness = "얼음·폭파", WeakParts = "머리·뒷다리" },
+            new MonsterDef { Name = "융광종 볼보로스", Species = "수룡종", IsRadiant = true, Regions = new[] { "열사 평원" }, PrimaryWeakness = "불", SubWeakness = "얼음·물(진흙)", WeakParts = "앞다리·꼬리" },
+            new MonsterDef { Name = "융광종 안쟈나프", Species = "수룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연", "찬란한 군도" }, PrimaryWeakness = "물", SubWeakness = "번개·얼음", WeakParts = "머리·목·꼬리" },
+            new MonsterDef { Name = "융광종 라도발킨", Species = "수룡종", IsRadiant = true, Regions = new[] { "부패의 심연" }, PrimaryWeakness = "용", SubWeakness = "얼음·폭파", WeakParts = "머리·뒷다리" },
 
             // 비룡종
-            new MonsterDef { Name = "리오레이아", Species = "비룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원" } },
-            new MonsterDef { Name = "리오레이아 아종", Species = "비룡종", IsRadiant = false, Regions = new[] { "열사 평원", "부패의 심연", "찬란한 군도" } },
-            new MonsterDef { Name = "리오레우스", Species = "비룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원" } },
-            new MonsterDef { Name = "디아블로스", Species = "비룡종", IsRadiant = false, Regions = new[] { "열사 평원", "부패의 심연" } },
-            new MonsterDef { Name = "디아블로스 아종", Species = "비룡종", IsRadiant = false, Regions = new[] { "열사 평원" } },
-            new MonsterDef { Name = "파오우르무", Species = "비룡종", IsRadiant = false, Regions = new[] { "찬란한 군도" } },
-            new MonsterDef { Name = "레이기에나", Species = "비룡종", IsRadiant = false, Regions = new[] { "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 리오레이아", Species = "비룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연" } },
-            new MonsterDef { Name = "융광종 리오레이아 아종", Species = "비룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원" } },
-            new MonsterDef { Name = "융광종 리오레우스", Species = "비룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원" } },
-            new MonsterDef { Name = "융광종 디아블로스", Species = "비룡종", IsRadiant = true, Regions = new[] { "열사 평원" } },
-            new MonsterDef { Name = "융광종 디아블로스 아종", Species = "비룡종", IsRadiant = true, Regions = new[] { "열사 평원" } },
-            new MonsterDef { Name = "융광종 파오우르무", Species = "비룡종", IsRadiant = true, Regions = new[] { "찬란한 군도" } },
-            new MonsterDef { Name = "융광종 레이기에나", Species = "비룡종", IsRadiant = true, Regions = new[] { "찬란한 군도" } },
+            new MonsterDef { Name = "리오레이아", Species = "비룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원" }, PrimaryWeakness = "용", SubWeakness = "번개", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "리오레이아 아종", Species = "비룡종", IsRadiant = false, Regions = new[] { "열사 평원", "부패의 심연", "찬란한 군도" }, PrimaryWeakness = "용", SubWeakness = "번개", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "리오레우스", Species = "비룡종", IsRadiant = false, Regions = new[] { "거목의 벌판", "열사 평원" }, PrimaryWeakness = "용", SubWeakness = "번개", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "디아블로스", Species = "비룡종", IsRadiant = false, Regions = new[] { "열사 평원", "부패의 심연" }, PrimaryWeakness = "얼음", SubWeakness = "물·용", WeakParts = "배·머리·날개" },
+            new MonsterDef { Name = "디아블로스 아종", Species = "비룡종", IsRadiant = false, Regions = new[] { "열사 평원" }, PrimaryWeakness = "얼음", SubWeakness = "물·용", WeakParts = "배·머리·날개" },
+            new MonsterDef { Name = "파오우르무", Species = "비룡종", IsRadiant = false, Regions = new[] { "찬란한 군도" }, PrimaryWeakness = "불", SubWeakness = "번개", WeakParts = "머리·목주머니" },
+            new MonsterDef { Name = "레이기에나", Species = "비룡종", IsRadiant = false, Regions = new[] { "찬란한 군도" }, PrimaryWeakness = "번개", SubWeakness = "불", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "융광종 리오레이아", Species = "비룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원", "부패의 심연" }, PrimaryWeakness = "용", SubWeakness = "번개", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "융광종 리오레이아 아종", Species = "비룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원" }, PrimaryWeakness = "용", SubWeakness = "번개", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "융광종 리오레우스", Species = "비룡종", IsRadiant = true, Regions = new[] { "거목의 벌판", "열사 평원" }, PrimaryWeakness = "용", SubWeakness = "번개", WeakParts = "머리·날개·꼬리" },
+            new MonsterDef { Name = "융광종 디아블로스", Species = "비룡종", IsRadiant = true, Regions = new[] { "열사 평원" }, PrimaryWeakness = "얼음", SubWeakness = "물·용", WeakParts = "배·머리·날개" },
+            new MonsterDef { Name = "융광종 디아블로스 아종", Species = "비룡종", IsRadiant = true, Regions = new[] { "열사 평원" }, PrimaryWeakness = "얼음", SubWeakness = "물·용", WeakParts = "배·머리·날개" },
+            new MonsterDef { Name = "융광종 파오우르무", Species = "비룡종", IsRadiant = true, Regions = new[] { "찬란한 군도" }, PrimaryWeakness = "불", SubWeakness = "번개", WeakParts = "머리·목주머니" },
+            new MonsterDef { Name = "융광종 레이기에나", Species = "비룡종", IsRadiant = true, Regions = new[] { "찬란한 군도" }, PrimaryWeakness = "번개", SubWeakness = "불", WeakParts = "머리·날개·꼬리" },
 
             // 고룡종
-            new MonsterDef { Name = "네르기간테", Species = "고룡종", IsRadiant = false, Regions = new[] { "거목의 벌판" } },
-            new MonsterDef { Name = "루가 에알다", Species = "고룡종", IsRadiant = false, Regions = new string[0] },
-            new MonsterDef { Name = "크샬다오라", Species = "고룡종", IsRadiant = false, Regions = new string[0] }
+            new MonsterDef { Name = "네르기간테", Species = "고룡종", IsRadiant = false, Regions = new string[0], PrimaryWeakness = "번개", SubWeakness = "용·폭파", WeakParts = "흰 가시·머리", SpecialEncounter = "고룡 결전 이벤트 · 포획 불가" },
+            new MonsterDef { Name = "루가 에알다", Species = "고룡종", IsRadiant = false, Regions = new string[0], PrimaryWeakness = "불·얼음", SubWeakness = "", WeakParts = "머리·앞다리", SpecialEncounter = "정예 도전 / 스토리 · 포획 불가" },
+            new MonsterDef { Name = "크샬다오라", Species = "고룡종", IsRadiant = false, Regions = new string[0], PrimaryWeakness = "번개", SubWeakness = "용·폭파", WeakParts = "머리·앞다리·꼬리", SpecialEncounter = "고룡 결전 이벤트 · 포획 불가" }
         };
 
         public static string GetMonstersForRegionAndSpecies(string region, string species, bool radiantOnly, bool includeRadiant)
@@ -389,6 +393,8 @@ namespace ScrcpyLauncher
             return tcs.Task;
         }
 
+        private static OcrEngine _cachedKoOcrEngine = null;
+
         private static async Task<string[]> RunWinRtOcrAsync(Bitmap bmp)
         {
             byte[] pngBytes;
@@ -412,18 +418,22 @@ namespace ScrcpyLauncher
                 var decoder = await AwaitOp<BitmapDecoder>(BitmapDecoder.CreateAsync(ras));
                 using (var sbmp = await AwaitOp<SoftwareBitmap>(decoder.GetSoftwareBitmapAsync()))
                 {
-                    OcrEngine engine = null;
-                    try
+                    OcrEngine engine = _cachedKoOcrEngine;
+                    if (engine == null)
                     {
-                        var koLang = new Windows.Globalization.Language("ko");
-                        if (OcrEngine.IsLanguageSupported(koLang))
-                            engine = OcrEngine.TryCreateFromLanguage(koLang);
+                        try
+                        {
+                            var koLang = new Windows.Globalization.Language("ko");
+                            if (OcrEngine.IsLanguageSupported(koLang))
+                                engine = OcrEngine.TryCreateFromLanguage(koLang);
+                        }
+                        catch { }
+                        if (engine == null)
+                            engine = OcrEngine.TryCreateFromUserProfileLanguages();
+                        if (engine == null)
+                            throw new Exception("Windows OCR 언어 팩을 찾을 수 없습니다.");
+                        _cachedKoOcrEngine = engine;
                     }
-                    catch { }
-                    if (engine == null)
-                        engine = OcrEngine.TryCreateFromUserProfileLanguages();
-                    if (engine == null)
-                        throw new Exception("Windows OCR 언어 팩을 찾을 수 없습니다.");
 
                     var res = await AwaitOp<OcrResult>(engine.RecognizeAsync(sbmp));
                     var list = new List<string>();
@@ -1072,6 +1082,7 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "신비로운 부패의 심연", Region = "부패의 심연", Species = "수룡종", ActionType = "포획", ObjectiveText = "부패의 심연에서 수룡종 포획" },
             new QuestTitleTemplate { Title = "함정의 수수께끼", Region = "거목의 벌판", Species = "아룡종", ActionType = "포획", ObjectiveText = "거목의 벌판에서 아룡종 포획" },
             new QuestTitleTemplate { Title = "일생일대의 대어 낚시", Region = "열사 평원", Species = "어룡종", ActionType = "포획", ObjectiveText = "열사 평원에서 어룡종 포획" },
+            new QuestTitleTemplate { Title = "유인 조사작전", Region = "찬란한 군도", Species = "비룡종", ActionType = "포획", ObjectiveText = "찬란한 군도에서 비룡종 포획" },
 
             // Field — Hunt / Radiant
             new QuestTitleTemplate { Title = "심연 밑바닥의 강렬한 빛", Region = "부패의 심연", Species = "융광종", ActionType = "사냥", ObjectiveText = "부패의 심연에서 융광종 사냥" },
@@ -1129,7 +1140,9 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "꼼짝달싹 못 해!", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 도스기르오스", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 도스기르오스 사냥(난이도V)" },
             new QuestTitleTemplate { Title = "벚꽃빛 여왕, 분노를 가라앉혀 주세요", Region = "둥지", IsNest = true, TargetMonster = "리오레이아 아종", ActionType = "사냥", ObjectiveText = "둥지에서 리오레이아 아종 사냥(난이도V)" },
             new QuestTitleTemplate { Title = "심홍색 고기 요리 마이스터", Region = "둥지", IsNest = true, TargetMonster = "오도가론", ActionType = "사냥", ObjectiveText = "둥지에서 오도가론 사냥(난이도V)" },
-            new QuestTitleTemplate { Title = "하얀 열차", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 라도발킨", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 라도발킨 사냥(난이도V)" }
+            new QuestTitleTemplate { Title = "하얀 열차", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 라도발킨", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 라도발킨 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "목욕탕 방어 대작전", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 쥬라토도스", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 쥬라토도스 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "고백 대소동", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 안쟈나프", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 안쟈나프 사냥(난이도V)" }
         };
 
         private static List<QuestTitleTemplate> _learnedTitleCache = null;
@@ -1172,20 +1185,24 @@ namespace ScrcpyLauncher
         {
             if (entry == null || string.IsNullOrWhiteSpace(entry.Title) || string.IsNullOrWhiteSpace(entry.ObjectiveText))
                 return;
-            string norm = NormalizeTitleKey(entry.Title);
-            if (norm.Length < 3 || norm == NormalizeTitleKey(entry.ObjectiveText))
+            string cleanTitle = Regex.Replace(entry.Title.Trim(), @"[,.\s]+$", "").Trim();
+            string norm = NormalizeTitleKey(cleanTitle);
+            string objNorm = NormalizeTitleKey(entry.ObjectiveText);
+            if (norm.Length < 3 || norm == objNorm || (objNorm.Length >= 5 && Levenshtein(norm, objNorm) <= 2))
+                return;
+            if (Regex.IsMatch(cleanTitle, @"[\u4E00-\u9FFF=]|[a-zA-HJ-UW-Z]"))
                 return;
             if (entry.Region == "기타/미분류")
                 return;
 
             // Skip if already matched (including 1-2 char OCR typo of an existing built-in/learned title)
-            if (MatchTitleTemplate(entry.Title) != null)
+            if (MatchTitleTemplate(cleanTitle) != null)
                 return;
 
             string cleanObj = (entry.ObjectiveText ?? "").Replace("등지에서", "둥지에서");
             var tpl = new QuestTitleTemplate
             {
-                Title = entry.Title.Trim(),
+                Title = cleanTitle,
                 Region = entry.Region ?? "",
                 IsNest = entry.IsNest,
                 IsAnyField = entry.IsAnyField,
@@ -1195,6 +1212,7 @@ namespace ScrcpyLauncher
                 WeaponType = entry.WeaponType ?? "",
                 ObjectiveText = cleanObj
             };
+            if (_learnedTitleCache == null) GetAllTitleTemplates();
             _learnedTitleCache.Add(tpl);
             try
             {

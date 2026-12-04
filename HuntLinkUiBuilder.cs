@@ -690,13 +690,14 @@ namespace ScrcpyLauncher
           <StackPanel>
             <StackPanel Orientation='Horizontal' Margin='0,0,0,9'>
               <Border Style='{StaticResource StepBadge}'><TextBlock Text='📖' FontSize='10' HorizontalAlignment='Center' VerticalAlignment='Center'/></Border>
-              <TextBlock x:Name='lblCodexTitle' Text='몬스터 도감 · 서식지 빠른 검색 (39종 · 4개 위키 교차 검증 DB)' Style='{StaticResource SectionTitle}'/>
+              <TextBlock x:Name='lblCodexTitle' Text='몬스터 도감 · 약점 속성 &amp; 서식지 검색 (39종 · 4개 위키 교차 검증)' Style='{StaticResource SectionTitle}'/>
             </StackPanel>
             <Grid>
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width='*'/>
-                <ColumnDefinition Width='140'/>
-                <ColumnDefinition Width='130'/>
+                <ColumnDefinition Width='132'/>
+                <ColumnDefinition Width='118'/>
+                <ColumnDefinition Width='122'/>
               </Grid.ColumnDefinitions>
               <Grid Grid.Column='0' Margin='0,0,8,0'>
                 <TextBox x:Name='txtCodexSearch'/>
@@ -709,7 +710,15 @@ namespace ScrcpyLauncher
                 <ComboBoxItem Content='부패의 심연' Tag='부패의 심연'/>
                 <ComboBoxItem Content='찬란한 군도' Tag='찬란한 군도'/>
               </ComboBox>
-              <ComboBox x:Name='cmbCodexSpecies' Grid.Column='2'>
+              <ComboBox x:Name='cmbCodexElement' Grid.Column='2' Margin='0,0,8,0'>
+                <ComboBoxItem Content='전체 약점' Tag='' IsSelected='True'/>
+                <ComboBoxItem Content='🔥 불 약점' Tag='불'/>
+                <ComboBoxItem Content='💧 물 약점' Tag='물'/>
+                <ComboBoxItem Content='⚡ 번개 약점' Tag='번개'/>
+                <ComboBoxItem Content='❄️ 얼음 약점' Tag='얼음'/>
+                <ComboBoxItem Content='🐉 용 약점' Tag='용'/>
+              </ComboBox>
+              <ComboBox x:Name='cmbCodexSpecies' Grid.Column='3'>
                 <ComboBoxItem Content='전체 종족' Tag='' IsSelected='True'/>
                 <ComboBoxItem Content='아룡종' Tag='아룡종'/>
                 <ComboBoxItem Content='조룡종' Tag='조룡종'/>
@@ -804,6 +813,7 @@ namespace ScrcpyLauncher
               <WrapPanel Margin='2,0,0,4'>
                 <CheckBox x:Name='chkStayAwake' Content='절전 방지 (-w)'/>
                 <CheckBox x:Name='chkLowLatency' Content='저지연 인코딩'/>
+                <CheckBox x:Name='chkRawAudio' Content='무압축 오디오 (Raw PCM · USB)'/>
                 <CheckBox x:Name='chkNoAudio' Content='소리 끄기'/>
                 <CheckBox x:Name='chkPrintFps' Content='실시간 FPS 표시 (제목표시줄)'/>
               </WrapPanel>

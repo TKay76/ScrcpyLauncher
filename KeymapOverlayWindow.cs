@@ -333,8 +333,11 @@ namespace ScrcpyLauncher
 
             bool sizeChanged = Math.Abs(Width - w) > 1 || Math.Abs(Height - h) > 1;
             bool physChanged = (_lastPhysX != physX || _lastPhysY != physY || _lastPhysW != physW || _lastPhysH != physH);
-            Width = w;
-            Height = h;
+            if (!wasVisible || sizeChanged)
+            {
+                Width = w;
+                Height = h;
+            }
 
             if (overlayHwnd != IntPtr.Zero && (!wasVisible || physChanged))
             {

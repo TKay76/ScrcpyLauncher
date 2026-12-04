@@ -146,6 +146,33 @@ namespace ScrcpyLauncher
         [DllImport("user32.dll")]
         private static extern void keybd_event(byte bVk, byte bScan, uint dwFlags, UIntPtr dwExtraInfo);
 
+        [DllImport("user32.dll")]
+        private static extern bool IsWindow(IntPtr hWnd);
+
+        [DllImport("winmm.dll")]
+        private static extern uint timeBeginPeriod(uint uPeriod);
+
+        [DllImport("winmm.dll")]
+        private static extern uint timeEndPeriod(uint uPeriod);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct PROCESS_POWER_THROTTLING_STATE
+        {
+            public uint Version;
+            public uint ControlMask;
+            public uint StateMask;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool SetProcessInformation(
+            IntPtr hProcess,
+            int ProcessInformationClass,
+            ref PROCESS_POWER_THROTTLING_STATE ProcessInformation,
+            int ProcessInformationSize);
+
+        private const int ProcessPowerThrottling = 4;
+        private const uint PROCESS_POWER_THROTTLING_EXECUTION_SPEED = 0x1;
+
         private const uint KEYEVENTF_KEYUP = 0x0002;
 
         private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
@@ -241,6 +268,7 @@ namespace ScrcpyLauncher
         private CheckBox _chkTurnScreenOff;
         private CheckBox _chkStayAwake;
         private CheckBox _chkLowLatency;
+        private CheckBox _chkRawAudio;
         private CheckBox _chkNoAudio;
         private CheckBox _chkAudioSafe;
         private CheckBox _chkFullscreen;
@@ -338,7 +366,7 @@ namespace ScrcpyLauncher
         private TextBlock _txtHomeQuestMeta, _txtHomeQuestRec;
         private TextBox _txtCodexSearch, _txtExtraArgs;
         private TextBlock _txtCodexSearchHint, _txtExtraArgsHint;
-        private ComboBox _cmbCodexRegion, _cmbCodexSpecies;
+        private ComboBox _cmbCodexRegion, _cmbCodexElement, _cmbCodexSpecies;
         private StackPanel _pnlCodexList;
         private DockPanel _pnlConnStatus;
         private Border _bdConnBadge, _bdBattBadge;
@@ -350,6 +378,21 @@ namespace ScrcpyLauncher
         private string _liveBattText = "";
         private string _liveQuestRecShort = "";
         private string _lastAppliedMirrorTitle = "";
+
+        // Mirroring performance, cached HWND, & session benchmark metrics
+        private bool _isClosing = false;
+        private bool _mirrorHiResTimer = false;
+        private IntPtr _cachedMirrorHwnd = IntPtr.Zero;
+        private int _sessionFpsSamples = 0;
+        private long _sessionFpsSum = 0;
+        private int _sessionSteadySamples = 0;
+        private int _sessionMinSteadyFps = int.MaxValue;
+        private long _sessionFramesSkipped = 0;
+        private double _sessionPeakSkinTempC = 0.0;
+        private double _sessionPeakApTempC = 0.0;
+        private int _sessionPeakThermalStatus = 0;
+        private int _lastWarnedThermalStatus = 0;
+        private bool _sessionBenchmarkEmitted = false;
 
         private const string ScrcpyReleasesUrl = "https://github.com/Genymobile/scrcpy/releases";
         private const string DefaultGuideTitle = "옵션 가이드";
@@ -399,7 +442,7 @@ namespace ScrcpyLauncher
                 if (locked && _scrcpyProcess != null && !_scrcpyProcess.HasExited)
                 {
                     if (_cursorHider == null) _cursorHider = new CursorHiderWindow();
-                    _cursorHider.ShowAtScreenPoint(_hookEngine.CenterScreenX, _hookEngine.CenterScreenY, _scrcpyProcess.MainWindowHandle);
+                    _cursorHider.ShowAtScreenPoint(_hookEngine.CenterScreenX, _hookEngine.CenterScreenY, GetMirrorWindowHandle());
                 }
                 else if (_cursorHider != null)
                 {
@@ -505,6 +548,7 @@ namespace ScrcpyLauncher
             _chkTurnScreenOff = (CheckBox)root.FindName("chkTurnScreenOff");
             _chkStayAwake = (CheckBox)root.FindName("chkStayAwake");
             _chkLowLatency = (CheckBox)root.FindName("chkLowLatency");
+            _chkRawAudio = (CheckBox)root.FindName("chkRawAudio");
             _chkNoAudio = (CheckBox)root.FindName("chkNoAudio");
             _chkAudioSafe = (CheckBox)root.FindName("chkAudioSafe");
             _chkFullscreen = (CheckBox)root.FindName("chkFullscreen");
@@ -617,6 +661,7 @@ namespace ScrcpyLauncher
             _txtCodexSearch = (TextBox)root.FindName("txtCodexSearch");
             _txtCodexSearchHint = (TextBlock)root.FindName("txtCodexSearchHint");
             _cmbCodexRegion = (ComboBox)root.FindName("cmbCodexRegion");
+            _cmbCodexElement = (ComboBox)root.FindName("cmbCodexElement");
             _cmbCodexSpecies = (ComboBox)root.FindName("cmbCodexSpecies");
             _pnlCodexList = (StackPanel)root.FindName("pnlCodexList");
 
@@ -660,6 +705,7 @@ namespace ScrcpyLauncher
             AttachGuide(_chkTurnScreenOff, "g_soff_t", "g_soff_b");
             AttachGuide(_chkStayAwake, "g_awake_t", "g_awake_b");
             AttachGuide(_chkLowLatency, "g_ll_t", "g_ll_b");
+            if (_chkRawAudio != null) AttachGuide(_chkRawAudio, "g_rawaud_t", "g_rawaud_b");
             AttachGuide(_chkNoAudio, "g_noaud_t", "g_noaud_b");
             AttachGuide(_chkAudioSafe, "g_audsafe_t", "g_audsafe_b");
             AttachGuide(_chkFullscreen, "g_fs_t", "g_fs_b");
@@ -818,6 +864,7 @@ namespace ScrcpyLauncher
                 RefreshMonsterCodexUi();
             };
             _cmbCodexRegion.SelectionChanged += (s, e) => RefreshMonsterCodexUi();
+            if (_cmbCodexElement != null) _cmbCodexElement.SelectionChanged += (s, e) => RefreshMonsterCodexUi();
             _cmbCodexSpecies.SelectionChanged += (s, e) => RefreshMonsterCodexUi();
 
             _txtExtraArgs.TextChanged += (s, e) =>
@@ -967,6 +1014,11 @@ namespace ScrcpyLauncher
             _chkStayAwake.Unchecked += (s, e) => onOptChanged();
             _chkLowLatency.Checked += (s, e) => onOptChanged();
             _chkLowLatency.Unchecked += (s, e) => onOptChanged();
+            if (_chkRawAudio != null)
+            {
+                _chkRawAudio.Checked += (s, e) => onOptChanged();
+                _chkRawAudio.Unchecked += (s, e) => onOptChanged();
+            }
             _chkNoAudio.Checked += (s, e) => onOptChanged();
             _chkNoAudio.Unchecked += (s, e) => onOptChanged();
             _chkAudioSafe.Checked += (s, e) => onOptChanged();
@@ -1121,6 +1173,15 @@ namespace ScrcpyLauncher
                 var c0 = _cmbCodexRegion.Items[0] as ComboBoxItem;
                 if (c0 != null) c0.Content = Loc.T("codex_all_regions");
             }
+            if (_cmbCodexElement != null)
+            {
+                SetComboItemContentByTag(_cmbCodexElement, "", Loc.T("codex_elem_all"));
+                SetComboItemContentByTag(_cmbCodexElement, "불", Loc.T("codex_elem_fire"));
+                SetComboItemContentByTag(_cmbCodexElement, "물", Loc.T("codex_elem_water"));
+                SetComboItemContentByTag(_cmbCodexElement, "번개", Loc.T("codex_elem_thunder"));
+                SetComboItemContentByTag(_cmbCodexElement, "얼음", Loc.T("codex_elem_ice"));
+                SetComboItemContentByTag(_cmbCodexElement, "용", Loc.T("codex_elem_dragon"));
+            }
             if (_cmbCodexSpecies != null && _cmbCodexSpecies.Items.Count > 0)
             {
                 var s0 = _cmbCodexSpecies.Items[0] as ComboBoxItem;
@@ -1160,6 +1221,7 @@ namespace ScrcpyLauncher
             _chkTurnScreenOff.Content = Loc.T("chk_screen_off");
             _chkStayAwake.Content = Loc.T("chk_stay_awake");
             _chkLowLatency.Content = Loc.T("chk_low_latency");
+            if (_chkRawAudio != null) _chkRawAudio.Content = Loc.T("chk_raw_audio");
             _chkNoAudio.Content = Loc.T("chk_no_audio");
             _chkAudioSafe.Content = Loc.T("chk_audio_safe");
             _chkFullscreen.Content = Loc.T("chk_fullscreen");
@@ -1336,7 +1398,7 @@ namespace ScrcpyLauncher
             {
                 try
                 {
-                    IntPtr targetHwnd = _scrcpyProcess.MainWindowHandle;
+                    IntPtr targetHwnd = GetMirrorWindowHandle();
                     if (targetHwnd != IntPtr.Zero && fg == targetHwnd) return true;
                 }
                 catch { }
@@ -1420,8 +1482,7 @@ namespace ScrcpyLauncher
 
                                     if (isShare && (DateTime.UtcNow - _lastShareShotUtc).TotalMilliseconds > 800)
                                     {
-                                        IntPtr targetHwnd = IntPtr.Zero;
-                                        try { _scrcpyProcess.Refresh(); targetHwnd = _scrcpyProcess.MainWindowHandle; } catch { }
+                                        IntPtr targetHwnd = GetMirrorWindowHandle();
                                         if (targetHwnd != IntPtr.Zero && GetForegroundWindow() == targetHwnd)
                                         {
                                             _lastShareShotUtc = DateTime.UtcNow;
@@ -1437,8 +1498,110 @@ namespace ScrcpyLauncher
             return IntPtr.Zero;
         }
 
+        private IntPtr GetMirrorWindowHandle()
+        {
+            if (_scrcpyProcess == null || _scrcpyProcess.HasExited)
+            {
+                _cachedMirrorHwnd = IntPtr.Zero;
+                return IntPtr.Zero;
+            }
+            if (_cachedMirrorHwnd != IntPtr.Zero && IsWindow(_cachedMirrorHwnd) &&
+                (IsWindowVisible(_cachedMirrorHwnd) || IsIconic(_cachedMirrorHwnd)))
+            {
+                return _cachedMirrorHwnd;
+            }
+            IntPtr cand = IntPtr.Zero;
+            try
+            {
+                _scrcpyProcess.Refresh();
+                cand = _scrcpyProcess.MainWindowHandle;
+            }
+            catch
+            {
+                cand = IntPtr.Zero;
+            }
+            if (cand != IntPtr.Zero && (IsWindowVisible(cand) || IsIconic(cand)))
+                _cachedMirrorHwnd = cand;
+            else
+                _cachedMirrorHwnd = IntPtr.Zero;
+            return cand;
+        }
+
+        private static void DisableProcessPowerThrottling(IntPtr hProcess)
+        {
+            if (hProcess == IntPtr.Zero) return;
+            try
+            {
+                var state = new PROCESS_POWER_THROTTLING_STATE
+                {
+                    Version = 1,
+                    ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+                    StateMask = 0
+                };
+                SetProcessInformation(hProcess, ProcessPowerThrottling, ref state, Marshal.SizeOf(typeof(PROCESS_POWER_THROTTLING_STATE)));
+            }
+            catch { }
+        }
+
+        private void EnableMirrorHiResTimer()
+        {
+            if (!_mirrorHiResTimer)
+            {
+                try
+                {
+                    if (timeBeginPeriod(1) == 0)
+                        _mirrorHiResTimer = true;
+                }
+                catch { }
+            }
+        }
+
+        private void DisableMirrorHiResTimer()
+        {
+            if (_mirrorHiResTimer)
+            {
+                try { timeEndPeriod(1); } catch { }
+                _mirrorHiResTimer = false;
+            }
+        }
+
+        private void ResetSessionMetrics()
+        {
+            _cachedMirrorHwnd = IntPtr.Zero;
+            _sessionFpsSamples = 0;
+            _sessionFpsSum = 0;
+            _sessionSteadySamples = 0;
+            _sessionMinSteadyFps = int.MaxValue;
+            _sessionFramesSkipped = 0;
+            _sessionPeakSkinTempC = 0.0;
+            _sessionPeakApTempC = 0.0;
+            _sessionPeakThermalStatus = 0;
+            _lastWarnedThermalStatus = 0;
+            _sessionBenchmarkEmitted = false;
+        }
+
+        private void EmitSessionBenchmarkSummary()
+        {
+            if (_sessionBenchmarkEmitted) return;
+            _sessionBenchmarkEmitted = true;
+            if (_sessionFpsSamples <= 0) return;
+
+            double avg = (double)_sessionFpsSum / _sessionFpsSamples;
+            int minFps = _sessionSteadySamples > 0 ? _sessionMinSteadyFps : (int)Math.Round(avg);
+            string thermalStr = "";
+            if (_sessionPeakSkinTempC > 0)
+            {
+                thermalStr = string.Format(" | 최고 온도 {0:0.0}°C{1}",
+                    _sessionPeakSkinTempC,
+                    _sessionPeakThermalStatus >= 2 ? " (쓰로틀링 발생)" : " (쓰로틀링 없음)");
+            }
+            AppendLog(string.Format("[성능 요약] 평균 {0:0.0}fps | 최저 {1}fps | 프레임 스킵 {2}회{3}",
+                avg, minFps, _sessionFramesSkipped, thermalStr));
+        }
+
         private async void OnLoaded(object sender, RoutedEventArgs e)
         {
+            try { DisableProcessPowerThrottling(Process.GetCurrentProcess().Handle); } catch { }
             if (!string.IsNullOrEmpty(StorageHelper.StartupWarning))
                 AppendLog(StorageHelper.StartupWarning);
             await UpdateScrcpyStatusAsync();
@@ -1556,11 +1719,13 @@ namespace ScrcpyLauncher
 
         private void OnClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            _isClosing = true;
             SetQuestHotKeyActive(false);
             _deviceTimer.Stop();
             if (_batteryTimer != null) _batteryTimer.Stop();
             _recordTimer.Stop();
             _overlayTimer.Stop();
+            DisableMirrorHiResTimer();
             StopKeymap();
             if (_fpsOverlay != null)
             {
@@ -1802,6 +1967,18 @@ namespace ScrcpyLauncher
                 _bdBattBadge.ToolTip = batt.TooltipText;
                 _bdBattBadge.Visibility = Visibility.Visible;
                 _liveBattText = batt.BadgeText;
+                if (_scrcpyProcess != null && !_scrcpyProcess.HasExited)
+                {
+                    double skin = batt.SkinTempC > 0 ? batt.SkinTempC : batt.TempC;
+                    if (skin > _sessionPeakSkinTempC) _sessionPeakSkinTempC = skin;
+                    if (batt.ApTempC > _sessionPeakApTempC) _sessionPeakApTempC = batt.ApTempC;
+                    if (batt.ThermalStatus > _sessionPeakThermalStatus) _sessionPeakThermalStatus = batt.ThermalStatus;
+                    if (batt.ThermalStatus >= 2 && batt.ThermalStatus > _lastWarnedThermalStatus)
+                    {
+                        _lastWarnedThermalStatus = batt.ThermalStatus;
+                        AppendLog(string.Format("[발열 경고] 기기 발열 쓰로틀링 감지 (단계 {0} · 표면 {1:0.0}°C)", batt.ThermalStatus, skin));
+                    }
+                }
                 UpdateMirrorWindowTitle();
             }
             catch
@@ -2131,9 +2308,20 @@ namespace ScrcpyLauncher
 
             if (_chkTurnScreenOff.IsChecked == true) args.Add("-S");
             if (_chkStayAwake.IsChecked == true) args.Add("-w");
-            if (_chkLowLatency.IsChecked == true) args.Add("--video-codec-options=low-latency=1");
-            if (_chkNoAudio.IsChecked == true) args.Add("--no-audio");
-            else if (_chkAudioSafe.IsChecked == true) args.Add("--audio-buffer=120");
+            if (_chkLowLatency.IsChecked == true) args.Add("--video-codec-options=low-latency=1,priority=0");
+            if (_chkNoAudio.IsChecked == true)
+            {
+                args.Add("--no-audio");
+            }
+            else
+            {
+                bool isUsb = (dev == null || !dev.IsWifi);
+                if (_chkRawAudio != null && _chkRawAudio.IsChecked == true && isUsb && string.IsNullOrEmpty(explicitRecordFilePath))
+                    args.Add("--audio-codec=raw");
+                if (_chkAudioSafe.IsChecked == true)
+                    args.Add("--audio-buffer=120");
+            }
+            args.Add("--no-mipmaps");
             if (_chkFullscreen.IsChecked == true) args.Add("-f");
             // Note: Windowed bounds restore is applied via Win32 SetWindowPos once the window is visible
             // so physical pixel dimensions never inflate on 125%/150%/200% or mixed-DPI multi-monitor setups!
@@ -2239,6 +2427,7 @@ namespace ScrcpyLauncher
             _cmbMaxSize.IsEnabled = !useVd;
             _cmbVdSpec.IsEnabled = useVd;
             _chkNoVdDecorations.IsEnabled = useVd;
+            if (_chkRawAudio != null) _chkRawAudio.IsEnabled = (_chkNoAudio.IsChecked != true);
 
             _btnUsbToWifi.IsEnabled = _adb.IsValid && hasDevice && !dev.IsWifi && !running && !recording;
             _btnDisconnectWifi.IsEnabled = _adb.IsValid && hasAnyWifi && !running && !recording;
@@ -2364,6 +2553,8 @@ namespace ScrcpyLauncher
                         if (!ReferenceEquals(_scrcpyProcess, proc)) return;
                         ++_mirrorSessionId;
                         PersistTrackedWindowBounds();
+                        DisableMirrorHiResTimer();
+                        EmitSessionBenchmarkSummary();
                         AppendLog("[종료] scrcpy가 종료되었습니다.");
                         _bdFpsBadge.Visibility = Visibility.Collapsed;
                         SetQuestHotKeyActive(false);
@@ -2374,7 +2565,13 @@ namespace ScrcpyLauncher
                         _activeDisplayHeight = 0;
                         _activeSessionUsesVd = false;
                         _preVdDisplaySnapshot = null;
+                        _cachedMirrorHwnd = IntPtr.Zero;
                         _scrcpyProcess = null;
+                        if (!_isClosing)
+                        {
+                            if (_batteryTimer != null) _batteryTimer.Interval = TimeSpan.FromSeconds(15);
+                            if (!_deviceTimer.IsEnabled) _deviceTimer.Start();
+                        }
                         UpdateUiStates();
                     }));
                 };
@@ -2395,7 +2592,13 @@ namespace ScrcpyLauncher
                 _preVdSpecW = specW;
                 _preVdSpecH = specH;
                 _autoKeymapTriggered = false;
+                ResetSessionMetrics();
                 proc.Start();
+                try { proc.PriorityClass = ProcessPriorityClass.AboveNormal; } catch { }
+                try { DisableProcessPowerThrottling(proc.Handle); } catch { }
+                EnableMirrorHiResTimer();
+                _deviceTimer.Stop();
+                if (_batteryTimer != null) _batteryTimer.Interval = TimeSpan.FromSeconds(60);
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
                 SetQuestHotKeyActive(IsOurOrMirrorWindowFocused());
@@ -2404,7 +2607,14 @@ namespace ScrcpyLauncher
             }
             catch (Exception ex)
             {
+                DisableMirrorHiResTimer();
+                if (!_isClosing)
+                {
+                    if (_batteryTimer != null) _batteryTimer.Interval = TimeSpan.FromSeconds(15);
+                    if (!_deviceTimer.IsEnabled) _deviceTimer.Start();
+                }
                 AppendLog("[오류] 실행 실패: " + ex.Message);
+                _cachedMirrorHwnd = IntPtr.Zero;
                 _scrcpyProcess = null;
                 UpdateUiStates();
             }
@@ -2458,8 +2668,7 @@ namespace ScrcpyLauncher
                 bool capturedFromWindow = false;
                 if (_scrcpyProcess != null && !_scrcpyProcess.HasExited)
                 {
-                    _scrcpyProcess.Refresh();
-                    IntPtr hwnd = _scrcpyProcess.MainWindowHandle;
+                    IntPtr hwnd = GetMirrorWindowHandle();
                     if (hwnd != IntPtr.Zero && !IsIconic(hwnd))
                     {
                         capturedFromWindow = TryCaptureWindowClientToPng(hwnd, fullPath);
@@ -2792,14 +3001,32 @@ namespace ScrcpyLauncher
                     }
                 }
 
-                var m = Regex.Match(line, @"INFO:\s+(\d+)\s+fps(?:\s+(\(\+\d+\s+frames\s+skipped\)))?");
+                var m = Regex.Match(line, @"INFO:\s+(\d+)\s+fps(?:\s+\(\+(\d+)\s+frames\s+skipped\))?");
                 if (m.Success)
                 {
                     int fps;
                     if (int.TryParse(m.Groups[1].Value, out fps))
                     {
+                        int skipped = 0;
+                        if (m.Groups[2].Success)
+                        {
+                            int.TryParse(m.Groups[2].Value, out skipped);
+                            if (skipped > 0) _sessionFramesSkipped += skipped;
+                        }
+                        if (fps > 0)
+                        {
+                            _sessionFpsSamples++;
+                            _sessionFpsSum += fps;
+                            if (_sessionFpsSamples > 2 && fps >= 15)
+                            {
+                                _sessionSteadySamples++;
+                                if (fps < _sessionMinSteadyFps) _sessionMinSteadyFps = fps;
+                            }
+                        }
                         _bdFpsBadge.Visibility = Visibility.Visible;
-                        _txtFpsBadge.Text = "FPS: " + fps;
+                        _txtFpsBadge.Text = _sessionFramesSkipped > 0
+                            ? string.Format("FPS: {0} (스킵 {1})", fps, _sessionFramesSkipped)
+                            : ("FPS: " + fps);
                         _liveFpsText = fps.ToString();
                         UpdateMirrorWindowTitle();
                         if (!_overlayTimer.IsEnabled) _overlayTimer.Start();
@@ -2846,10 +3073,7 @@ namespace ScrcpyLauncher
                 if (_scrcpyProcess == null || _scrcpyProcess.HasExited) return;
                 IntPtr hwnd = hwndOverride;
                 if (hwnd == IntPtr.Zero)
-                {
-                    _scrcpyProcess.Refresh();
-                    hwnd = _scrcpyProcess.MainWindowHandle;
-                }
+                    hwnd = GetMirrorWindowHandle();
                 if (hwnd == IntPtr.Zero) return;
 
                 var parts = new List<string>();
@@ -2895,8 +3119,7 @@ namespace ScrcpyLauncher
 
             try
             {
-                _scrcpyProcess.Refresh();
-                IntPtr targetHwnd = _scrcpyProcess.MainWindowHandle;
+                IntPtr targetHwnd = GetMirrorWindowHandle();
                 if (targetHwnd != IntPtr.Zero)
                     UpdateMirrorWindowTitle(targetHwnd);
                 IntPtr launcherHwnd = new WindowInteropHelper(this).Handle;
@@ -3169,7 +3392,6 @@ namespace ScrcpyLauncher
                     }
                 }
 
-                _scrcpyProcess.Refresh();
                 bool kbAssistOnly = (GetControlMode() == "gamepad");
                 if (kbAssistOnly && _activeProfile != null && _activeProfile.IsBuiltIn && _activeProfile.EnableJoystick)
                 {
@@ -3185,7 +3407,7 @@ namespace ScrcpyLauncher
                 }
                 _hookEngine.KeyboardOnlyAssist = kbAssistOnly;
                 _hookEngine.SetProfile(_activeProfile);
-                _hookEngine.SetTargetWindow(_scrcpyProcess.MainWindowHandle);
+                _hookEngine.SetTargetWindow(GetMirrorWindowHandle());
                 int hookErr;
                 if (!_hookEngine.Start(out hookErr))
                 {
@@ -3517,8 +3739,7 @@ namespace ScrcpyLauncher
             _isQuestScanningNow = true;
             try
             {
-                _scrcpyProcess.Refresh();
-                IntPtr hwnd = _scrcpyProcess.MainWindowHandle;
+                IntPtr hwnd = GetMirrorWindowHandle();
                 int vidW = _activeDisplayWidth > 0 ? _activeDisplayWidth : (_controlClient != null ? _controlClient.ScreenWidth : 0);
                 int vidH = _activeDisplayHeight > 0 ? _activeDisplayHeight : (_controlClient != null ? _controlClient.ScreenHeight : 0);
 
@@ -3615,8 +3836,7 @@ namespace ScrcpyLauncher
             _isQuestScanningNow = true;
             try
             {
-                _scrcpyProcess.Refresh();
-                IntPtr hwnd = _scrcpyProcess.MainWindowHandle;
+                IntPtr hwnd = GetMirrorWindowHandle();
                 int vidW = _activeDisplayWidth > 0 ? _activeDisplayWidth : (_controlClient != null ? _controlClient.ScreenWidth : 0);
                 int vidH = _activeDisplayHeight > 0 ? _activeDisplayHeight : (_controlClient != null ? _controlClient.ScreenHeight : 0);
 
@@ -3916,8 +4136,7 @@ namespace ScrcpyLauncher
         private void ToggleChatBar()
         {
             if (_scrcpyProcess == null || _scrcpyProcess.HasExited) return;
-            _scrcpyProcess.Refresh();
-            IntPtr hwnd = _scrcpyProcess.MainWindowHandle;
+            IntPtr hwnd = GetMirrorWindowHandle();
 
             if (_chatWindow == null)
             {
@@ -3932,7 +4151,8 @@ namespace ScrcpyLauncher
                     _lastChatBarClosedUtc = DateTime.UtcNow;
                     if (_scrcpyProcess != null && !_scrcpyProcess.HasExited)
                     {
-                        try { _scrcpyProcess.Refresh(); SetForegroundWindow(_scrcpyProcess.MainWindowHandle); } catch { }
+                        IntPtr mh = GetMirrorWindowHandle();
+                        if (mh != IntPtr.Zero) try { SetForegroundWindow(mh); } catch { }
                     }
                 };
             }
@@ -3986,8 +4206,7 @@ namespace ScrcpyLauncher
                 if (_hookEngine == null || !_hookEngine.IsActive || _hookEngine.IsCameraLocked) return;
                 if (_chatWindow != null && _chatWindow.IsVisible) return;
 
-                _scrcpyProcess.Refresh();
-                IntPtr targetHwnd = _scrcpyProcess.MainWindowHandle;
+                IntPtr targetHwnd = GetMirrorWindowHandle();
                 if (targetHwnd == IntPtr.Zero || GetForegroundWindow() != targetHwnd) return;
 
                 var res = await _adb.RunAsync(_adb.AdbPath,
@@ -4017,12 +4236,7 @@ namespace ScrcpyLauncher
             if (string.IsNullOrEmpty(text)) return;
             try
             {
-                IntPtr hwnd = IntPtr.Zero;
-                if (_scrcpyProcess != null && !_scrcpyProcess.HasExited)
-                {
-                    _scrcpyProcess.Refresh();
-                    hwnd = _scrcpyProcess.MainWindowHandle;
-                }
+                IntPtr hwnd = GetMirrorWindowHandle();
 
                 // In Pure Gamepad mode (--keyboard=disabled), lazily connect Zero-Encoder control socket on first F2 chat submit!
                 if (_controlClient != null && !_controlClient.IsConnected && GetControlMode() == "gamepad" && _adb.IsValid)
@@ -4097,15 +4311,11 @@ namespace ScrcpyLauncher
         {
             try
             {
-                if (_scrcpyProcess != null && !_scrcpyProcess.HasExited)
+                IntPtr hwnd = GetMirrorWindowHandle();
+                if (hwnd != IntPtr.Zero)
                 {
-                    _scrcpyProcess.Refresh();
-                    IntPtr hwnd = _scrcpyProcess.MainWindowHandle;
-                    if (hwnd != IntPtr.Zero)
-                    {
-                        SetWindowPos(hwnd, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    }
+                    SetWindowPos(hwnd, top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 }
             }
             catch { }
@@ -4267,6 +4477,45 @@ namespace ScrcpyLauncher
             }
         }
 
+        private static string FormatCodexElementText(string primaryWeakness)
+        {
+            if (string.IsNullOrEmpty(primaryWeakness)) return "-";
+            if (primaryWeakness == "불") return "🔥 불 ◎";
+            if (primaryWeakness == "물") return "💧 물 ◎";
+            if (primaryWeakness == "번개") return "⚡ 번개 ◎";
+            if (primaryWeakness == "얼음") return "❄️ 얼음 ◎";
+            if (primaryWeakness == "용") return "🐉 용 ◎";
+            if (primaryWeakness.Contains("번개") && primaryWeakness.Contains("얼음")) return "⚡❄️ 번개·얼음 ◎";
+            if (primaryWeakness.Contains("불") && primaryWeakness.Contains("얼음")) return "🔥❄️ 불·얼음 ◎";
+            return primaryWeakness + " ◎";
+        }
+
+        private static void GetCodexElementColors(string primaryWeakness, out string bgHex, out string bdHex, out string fgHex)
+        {
+            bgHex = "#F5F1E8"; bdHex = "#DDD4C3"; fgHex = "#4A443A";
+            if (string.IsNullOrEmpty(primaryWeakness)) return;
+            if (primaryWeakness.StartsWith("불"))
+            {
+                bgHex = "#FEF2F2"; bdHex = "#FECACA"; fgHex = "#B91C1C";
+            }
+            else if (primaryWeakness.StartsWith("물"))
+            {
+                bgHex = "#EFF6FF"; bdHex = "#BFDBFE"; fgHex = "#1D4ED8";
+            }
+            else if (primaryWeakness.StartsWith("번개"))
+            {
+                bgHex = "#FEFCE8"; bdHex = "#FDE047"; fgHex = "#A16207";
+            }
+            else if (primaryWeakness.StartsWith("얼음"))
+            {
+                bgHex = "#ECFEFF"; bdHex = "#A5F3FC"; fgHex = "#0E7490";
+            }
+            else if (primaryWeakness.StartsWith("용"))
+            {
+                bgHex = "#F5F3FF"; bdHex = "#DDD6FE"; fgHex = "#6D28D9";
+            }
+        }
+
         private void RefreshMonsterCodexUi()
         {
             if (_pnlCodexList == null) return;
@@ -4274,6 +4523,7 @@ namespace ScrcpyLauncher
 
             string query = _txtCodexSearch != null ? (_txtCodexSearch.Text ?? "").Trim() : "";
             string selRegion = _cmbCodexRegion != null ? GetSelectedTag(_cmbCodexRegion, "") : "";
+            string selElement = _cmbCodexElement != null ? GetSelectedTag(_cmbCodexElement, "") : "";
             string selSpecies = _cmbCodexSpecies != null ? GetSelectedTag(_cmbCodexSpecies, "") : "";
 
             int shown = 0;
@@ -4282,7 +4532,11 @@ namespace ScrcpyLauncher
                 var m = QuestOcrService.MonsterCatalog[i];
                 if (!string.IsNullOrEmpty(query) &&
                     m.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
-                    m.Species.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
+                    m.Species.IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (m.PrimaryWeakness ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (m.SubWeakness ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (m.WeakParts ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0 &&
+                    (m.SpecialEncounter ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0)
                     continue;
 
                 if (!string.IsNullOrEmpty(selRegion))
@@ -4291,6 +4545,13 @@ namespace ScrcpyLauncher
                     for (int r = 0; r < m.Regions.Length; r++)
                         if (m.Regions[r] == selRegion) { hasReg = true; break; }
                     if (!hasReg) continue;
+                }
+
+                if (!string.IsNullOrEmpty(selElement))
+                {
+                    if (string.IsNullOrEmpty(m.PrimaryWeakness) ||
+                        m.PrimaryWeakness.IndexOf(selElement, StringComparison.OrdinalIgnoreCase) < 0)
+                        continue;
                 }
 
                 if (!string.IsNullOrEmpty(selSpecies))
@@ -4311,8 +4572,9 @@ namespace ScrcpyLauncher
                 };
 
                 var g = new Grid();
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(195) });
-                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(180) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(68) });
+                g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(185) });
                 g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
 
                 var tbName = new TextBlock
@@ -4344,10 +4606,69 @@ namespace ScrcpyLauncher
                 Grid.SetColumn(spBadge, 1);
                 g.Children.Add(spBadge);
 
+                var weakPanel = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+                string eBg, eBd, eFg;
+                GetCodexElementColors(m.PrimaryWeakness, out eBg, out eBd, out eFg);
+                var elemRow = new StackPanel { Orientation = Orientation.Horizontal };
+                elemRow.Children.Add(new Border
+                {
+                    Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString(eBg)),
+                    BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(eBd)),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(6, 1.5, 6, 1.5),
+                    Child = new TextBlock
+                    {
+                        Text = FormatCodexElementText(m.PrimaryWeakness),
+                        FontSize = 11,
+                        FontWeight = FontWeights.Bold,
+                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString(eFg))
+                    }
+                });
+                if (!string.IsNullOrEmpty(m.SubWeakness))
+                {
+                    elemRow.Children.Add(new TextBlock
+                    {
+                        Text = "○ " + m.SubWeakness,
+                        FontSize = 10.5,
+                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#6B6456")),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Margin = new Thickness(5, 0, 0, 0)
+                    });
+                }
+                weakPanel.Children.Add(elemRow);
+                if (!string.IsNullOrEmpty(m.WeakParts))
+                {
+                    weakPanel.Children.Add(new TextBlock
+                    {
+                        Text = Loc.F("codex_weak_part_fmt", m.WeakParts),
+                        FontSize = 10.5,
+                        Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#7C7362")),
+                        Margin = new Thickness(1, 2, 0, 0)
+                    });
+                }
+                Grid.SetColumn(weakPanel, 2);
+                g.Children.Add(weakPanel);
+
                 var regWrap = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
                 if (m.Regions == null || m.Regions.Length == 0)
                 {
-                    regWrap.Children.Add(new TextBlock { Text = "특수 / 이벤트 전용", FontSize = 11, Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#8F8677")) });
+                    string spText = !string.IsNullOrEmpty(m.SpecialEncounter) ? m.SpecialEncounter : "특수 / 이벤트 전용";
+                    regWrap.Children.Add(new Border
+                    {
+                        Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FEF2F2")),
+                        BorderBrush = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#FECACA")),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(5),
+                        Padding = new Thickness(7, 1.5, 7, 1.5),
+                        Child = new TextBlock
+                        {
+                            Text = spText,
+                            FontSize = 11,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#991B1B"))
+                        }
+                    });
                 }
                 else
                 {
@@ -4360,7 +4681,7 @@ namespace ScrcpyLauncher
                             BorderThickness = new Thickness(1),
                             CornerRadius = new CornerRadius(5),
                             Padding = new Thickness(7, 1.5, 7, 1.5),
-                            Margin = new Thickness(0, 0, 5, 0),
+                            Margin = new Thickness(0, 0, 5, 2),
                             Child = new TextBlock
                             {
                                 Text = m.Regions[r],
@@ -4370,7 +4691,7 @@ namespace ScrcpyLauncher
                         });
                     }
                 }
-                Grid.SetColumn(regWrap, 2);
+                Grid.SetColumn(regWrap, 3);
                 g.Children.Add(regWrap);
 
                 rowCard.Child = g;
@@ -4458,14 +4779,22 @@ namespace ScrcpyLauncher
             finally
             {
                 ++_mirrorSessionId;
+                DisableMirrorHiResTimer();
+                EmitSessionBenchmarkSummary();
                 _activeDisplayId = "";
                 _activeDisplayWidth = 0;
                 _activeDisplayHeight = 0;
                 _activeSessionUsesVd = false;
                 _preVdDisplaySnapshot = null;
+                _cachedMirrorHwnd = IntPtr.Zero;
                 _scrcpyProcess = null;
                 _bdFpsBadge.Visibility = Visibility.Collapsed;
                 HideFpsOverlay();
+                if (!_isClosing)
+                {
+                    if (_batteryTimer != null) _batteryTimer.Interval = TimeSpan.FromSeconds(15);
+                    if (!_deviceTimer.IsEnabled) _deviceTimer.Start();
+                }
                 UpdateUiStates();
             }
         }
@@ -4512,6 +4841,7 @@ namespace ScrcpyLauncher
             _chkTurnScreenOff.IsChecked = _settings.TurnScreenOff;
             _chkStayAwake.IsChecked = _settings.StayAwake;
             _chkLowLatency.IsChecked = _settings.LowLatency;
+            if (_chkRawAudio != null) _chkRawAudio.IsChecked = _settings.RawPcmAudio;
             _chkNoAudio.IsChecked = _settings.NoAudio;
             _chkAudioSafe.IsChecked = _settings.AudioBufferSafe;
             if (_chkAutoMuteBg != null) _chkAutoMuteBg.IsChecked = _settings.AutoMuteBackground;
@@ -4578,6 +4908,7 @@ namespace ScrcpyLauncher
             _settings.TurnScreenOff = _chkTurnScreenOff.IsChecked == true;
             _settings.StayAwake = _chkStayAwake.IsChecked == true;
             _settings.LowLatency = _chkLowLatency.IsChecked == true;
+            if (_chkRawAudio != null) _settings.RawPcmAudio = _chkRawAudio.IsChecked == true;
             _settings.NoAudio = _chkNoAudio.IsChecked == true;
             _settings.AudioBufferSafe = _chkAudioSafe.IsChecked == true;
             if (_chkAutoMuteBg != null) _settings.AutoMuteBackground = _chkAutoMuteBg.IsChecked == true;

@@ -66,7 +66,7 @@ namespace ScrcpyLauncher
         private static void InitTable()
         {
             // Window & Header
-            A("win_title", "HuntLink v2.0.7 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.7 — MHO PC Launcher", "HuntLink v2.0.7 — MHO PC ランチャー");
+            A("win_title", "HuntLink v2.0.8 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.8 — MHO PC Launcher", "HuntLink v2.0.8 — MHO PC ランチャー");
             A("scrcpy_checking", "scrcpy 확인 중...", "Checking scrcpy...", "scrcpy 確認中...");
             A("scrcpy_ready", "scrcpy 준비됨", "scrcpy Ready", "scrcpy 準備完了");
             A("scrcpy_ready_ver", "scrcpy {0} 준비됨", "scrcpy {0} Ready", "scrcpy {0} 準備完了");
@@ -201,7 +201,9 @@ namespace ScrcpyLauncher
             A("g_awake_t", "절전 방지 (-w)", "Stay Awake (-w)", "スリープ防止 (-w)");
             A("g_awake_b", "연결 중 스마트폰이 자동으로 잠기지 않도록 유지합니다.", "Keeps the Android device awake and prevents auto-lock while connected.", "接続中にスマホが自動でスリープ・ロックしないようにします。");
             A("g_ll_t", "저지연 인코딩", "Low-Latency Encoding", "低遅延エンコード");
-            A("g_ll_b", "하드웨어 인코더에 low-latency=1 옵션을 전달해 PC 화면이 반박자 밀리는 현상을 줄여줍니다.", "Passes low-latency=1 to the hardware video encoder to reduce display lag. Uncheck if your device shows a black screen.", "ハードウェアエンコーダに low-latency=1 を渡して表示遅延を減らします。画面が真っ暗になる機種ではオフにしてください。");
+            A("g_ll_b", "하드웨어 인코더에 low-latency=1, priority=0 옵션을 전달해 실시간 최우선 처리로 지연과 버벅임을 줄여줍니다.", "Passes low-latency=1, priority=0 to the hardware video encoder for realtime priority and reduced lag. Uncheck if your device shows a black screen.", "ハードウェアエンコーダに low-latency=1, priority=0 を渡し、リアルタイム優先処理で遅延を減らします。画面が真っ暗になる機種ではオフにしてください。");
+            A("g_rawaud_t", "무압축 오디오 (--audio-codec=raw)", "Raw PCM Audio (--audio-codec=raw)", "非圧縮オーディオ (--audio-codec=raw)");
+            A("g_rawaud_b", "USB 유선 연결 시 스마트폰의 오디오 압축(Opus) 작업을 생략해 폰 발열(CPU 약 10%)과 소리 지연을 동시에 줄입니다. 무선(Wi-Fi) 연결이나 MP4 녹화 시에는 자동으로 기본 코덱을 사용합니다.", "Skips Android Opus audio compression over wired USB to cut phone CPU load (~10%) and audio latency. Automatically falls back to default codec on Wi-Fi or MP4 recording.", "有線USB接続時にスマホ側のOpus音声圧縮を省略し、端末の発熱（CPU約10%負荷）と音声遅延を抑えます。Wi-Fi接続時やMP4録画時は自動で既定コーデックを使用します。");
             A("g_noaud_t", "소리 끄기", "Mute Audio", "音声オフ");
             A("g_noaud_b", "오디오 전송을 끕니다. 블루투스 이어폰을 폰에 직접 연결해 쓰거나, 오디오 버퍼로 인한 지연 여부를 테스트할 때 유용합니다.", "Disables audio forwarding. Useful when using Bluetooth earbuds directly on your phone or testing audio latency.", "音声転送をオフにします。端末に直接Bluetoothイヤホンを繋ぐ場合や、音声遅延の切り分けに便利です。");
             A("g_audsafe_t", "오디오 안정화 (--audio-buffer=120)", "Smooth Audio (--audio-buffer=120)", "音割れ軽減 (--audio-buffer=120)");
@@ -261,9 +263,16 @@ namespace ScrcpyLauncher
             A("g_newkey_t", "매핑 키 입력 (조합키 지원)", "Bind Key Input (Combos Supported)", "割当キー入力 (組み合わせキー対応)");
             A("g_newkey_b", "이 칸을 클릭한 뒤 원하는 키(예: Q, Ctrl+1, Shift+E, Alt+2) 또는 마우스 4·5·휠클릭 버튼을 누르면 등록할 수 있습니다.", "Click this box and press any key (e.g. Q, Ctrl+1, Shift+E, Alt+2) or Mouse 4 / 5 / Middle button to bind.", "この欄をクリックして任意のキー（例: Q, Ctrl+1, Shift+E）やマウス4/5/中クリックを押すと登録できます。");
 
-            A("codex_title", "몬스터 도감 · 서식지 빠른 검색 (39종 · 4개 위키 교차 검증 DB)", "Monster Codex · Habitat Lookup (39 Monsters · 4-Wiki Verified)", "モンスター図鑑 · 生息地検索 (39種 · 4ウィキ検証済)");
-            A("codex_search_hint", "몬스터 이름 검색 (예: 안쟈나프, 디아블로스, 융광종...)", "Search monster name or species...", "モンスター名・種族を検索...");
+            A("codex_title", "몬스터 도감 · 약점 속성 & 서식지 검색 (39종 · 4개 위키 교차 검증)", "Monster Codex · Weakness & Habitat Lookup (39 Monsters · Verified)", "モンスター図鑑 · 弱点属性＆生息地検索 (39種 · 検証済)");
+            A("codex_search_hint", "몬스터 이름·약점 검색 (예: 안쟈나프, 번개, 융광종...)", "Search monster, weakness, or parts...", "モンスター名・弱点・部位を検索...");
             A("codex_all_regions", "전체 지역", "All Regions", "全エリア");
+            A("codex_elem_all", "전체 약점", "All Weaknesses", "全弱点");
+            A("codex_elem_fire", "🔥 불 약점", "🔥 Fire", "🔥 火弱点");
+            A("codex_elem_water", "💧 물 약점", "💧 Water", "💧 水弱点");
+            A("codex_elem_thunder", "⚡ 번개 약점", "⚡ Thunder", "⚡ 雷弱点");
+            A("codex_elem_ice", "❄️ 얼음 약점", "❄️ Ice", "❄️ 氷弱点");
+            A("codex_elem_dragon", "🐉 용 약점", "🐉 Dragon", "🐉 龍弱点");
+            A("codex_weak_part_fmt", "부위: {0}", "Parts: {0}", "部位: {0}");
             A("codex_all_species", "전체 종족", "All Species", "全種族");
             A("codex_radiant_only", "융광종만", "Radiant Only", "融光種のみ");
 
@@ -301,6 +310,7 @@ namespace ScrcpyLauncher
             A("chk_screen_off", "폰 화면 끄기 (-S)", "Turn Screen Off (-S)", "端末画面オフ (-S)");
             A("chk_stay_awake", "절전 방지 (-w)", "Stay Awake (-w)", "スリープ防止 (-w)");
             A("chk_low_latency", "저지연 인코딩", "Low Latency", "低遅延エンコード");
+            A("chk_raw_audio", "무압축 오디오 (Raw PCM · USB)", "Raw PCM Audio (USB)", "非圧縮オーディオ (Raw PCM・USB)");
             A("chk_no_audio", "소리 끄기", "Mute Audio", "音声オフ");
             A("chk_audio_safe", "오디오 안정화", "Smooth Audio", "音割れ軽減");
             A("chk_fullscreen", "전체화면 시작 (-f)", "Start Fullscreen (-f)", "フルスクリーン起動 (-f)");
