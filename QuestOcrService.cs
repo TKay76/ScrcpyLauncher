@@ -836,8 +836,11 @@ namespace ScrcpyLauncher
                 foreach (var bq in bonusNormal) usedAnyFieldIds.Add(bq.Id);
             }
 
-            // 3. Remaining Radiant (융광종) quests: pair with any-field Radiant quests AND any-field species that ACTUALLY spawn as Radiant in THIS region!
-            var availableAnyFieldForRadiant = anyFieldQuests.Where(q => !usedAnyFieldIds.Contains(q.Id)).GroupBy(q => q.Species ?? "").ToList();
+            // 3. Remaining Radiant (융광종) quests: pair with ALL any-field Radiant quests AND any-field species that ACTUALLY spawn as Radiant in THIS region!
+            // Do NOT filter by usedAnyFieldIds here — Section 2 may have paired an any-field Radiant quest with another region's hunt quest;
+            // usedAnyFieldIds is strictly for suppressing duplicate standalone "[아무 필드]" cards in Section 4.
+            var anyFieldBySpeciesForRadiant = anyFieldQuests.Where(q => q.Species != "융광종").GroupBy(q => q.Species ?? "").ToList();
+            var afRadiantAll = anyFieldQuests.Where(q => q.Species == "융광종").ToList();
             var radiantConsumedAnyFieldIds = new HashSet<string>();
             foreach (var kv in radiantByRegion)
             {
@@ -845,37 +848,94 @@ namespace ScrcpyLauncher
                 var rem = kv.Value.Where(q => !usedRadiantIds.Contains(q.Id)).ToList();
                 if (rem.Count == 0) continue;
 
-                // Any-field "융광종" quests (e.g. 필드에서 원거리/근접 무기로 융광종 사냥) ALWAYS match every regional Radiant quest!
-                var afRadiantAll = anyFieldQuests.Where(q => !usedAnyFieldIds.Contains(q.Id) && q.Species == "융광종").ToList();
-                var remWithAfRad = new List<QuestEntry>(rem);
-                remWithAfRad.AddRange(afRadiantAll);
-                foreach (var aq in afRadiantAll) radiantConsumedAnyFieldIds.Add(aq.Id);
+                var afRadRanged = afRadiantAll.Where(x => x.WeaponType == "원거리").ToList();
+                var afRadMelee = afRadiantAll.Where(x => x.WeaponType == "근거리").ToList();
+                var afRadNeutral = afRadiantAll.Where(x => string.IsNullOrEmpty(x.WeaponType)).ToList();
 
-                bool pairedSpecies = false;
-                if (availableAnyFieldForRadiant.Count > 0)
+                bool rangedAfPaired = false;
+                bool meleeAfPaired = false;
+                bool pairedAnySpecies = false;
+
+                foreach (var grp in anyFieldBySpeciesForRadiant)
                 {
-                    foreach (var grp in availableAnyFieldForRadiant)
-                    {
-                        string sp = grp.Key;
-                        if (sp == "융광종") continue; // Already combined into remWithAfRad above
-                        string radiantOnlyMonsters = GetMonstersForRegionAndSpecies(region, sp, true, false);
-                        // Skip impossible combinations (e.g. 어룡종 does NOT spawn in 부패의 심연!)
-                        if (!string.IsNullOrEmpty(sp) && string.IsNullOrEmpty(radiantOnlyMonsters))
-                            continue;
+                    string sp = grp.Key;
+                    string radiantOnlyMonsters = GetMonstersForRegionAndSpecies(region, sp, true, false);
+                    // Skip impossible combinations (e.g. 어룡종 does NOT spawn in 부패의 심연!)
+                    if (!string.IsNullOrEmpty(sp) && string.IsNullOrEmpty(radiantOnlyMonsters))
+                        continue;
 
-                        var combined = new List<QuestEntry>(remWithAfRad);
-                        combined.AddRange(grp.ToList());
-                        string lbl = string.IsNullOrEmpty(sp) ? "융광종" : ("융광종(" + sp + ")");
-                        AddFieldGroupsSplitByWeapon(allGroups, region, lbl, "★사냥", radiantOnlyMonsters, combined);
-                        foreach (var aq in grp) radiantConsumedAnyFieldIds.Add(aq.Id);
-                        pairedSpecies = true;
+                    var spItems = grp.ToList();
+                    var spRanged = spItems.Where(x => x.WeaponType == "원거리").ToList();
+                    var spMelee = spItems.Where(x => x.WeaponType == "근거리").ToList();
+                    var spNeutral = spItems.Where(x => string.IsNullOrEmpty(x.WeaponType)).ToList();
+                    string lbl = string.IsNullOrEmpty(sp) ? "융광종" : ("융광종(" + sp + ")");
+
+                    bool emitRanged = spRanged.Count > 0 || (spNeutral.Count > 0 && (afRadRanged.Count > 0 || afRadMelee.Count == 0));
+                    bool emitMelee = spMelee.Count > 0 || (spNeutral.Count > 0 && afRadMelee.Count > 0);
+
+                    if (emitRanged)
+                    {
+                        var combR = new List<QuestEntry>(rem);
+                        combR.AddRange(afRadNeutral);
+                        if (afRadRanged.Count > 0)
+                        {
+                            combR.AddRange(afRadRanged);
+                            rangedAfPaired = true;
+                        }
+                        combR.AddRange(spNeutral);
+                        combR.AddRange(spRanged);
+                        AddFieldGroupsSplitByWeapon(allGroups, region, lbl, "★사냥", radiantOnlyMonsters, combR);
+                        pairedAnySpecies = true;
                     }
+                    if (emitMelee)
+                    {
+                        var combM = new List<QuestEntry>(rem);
+                        combM.AddRange(afRadNeutral);
+                        if (afRadMelee.Count > 0)
+                        {
+                            combM.AddRange(afRadMelee);
+                            meleeAfPaired = true;
+                        }
+                        combM.AddRange(spNeutral);
+                        combM.AddRange(spMelee);
+                        AddFieldGroupsSplitByWeapon(allGroups, region, lbl, "★사냥", radiantOnlyMonsters, combM);
+                        pairedAnySpecies = true;
+                    }
+
+                    foreach (var aq in spItems) radiantConsumedAnyFieldIds.Add(aq.Id);
+                    if (emitRanged) foreach (var aq in afRadRanged) radiantConsumedAnyFieldIds.Add(aq.Id);
+                    if (emitMelee) foreach (var aq in afRadMelee) radiantConsumedAnyFieldIds.Add(aq.Id);
+                    foreach (var aq in afRadNeutral) radiantConsumedAnyFieldIds.Add(aq.Id);
                 }
 
-                if (!pairedSpecies)
+                string allRegRadiants = GetMonstersForRegionAndSpecies(region, "", true, false);
+                if (!pairedAnySpecies)
                 {
-                    string allRegRadiants = GetMonstersForRegionAndSpecies(region, "", true, false);
+                    var remWithAfRad = new List<QuestEntry>(rem);
+                    remWithAfRad.AddRange(afRadiantAll);
+                    foreach (var aq in afRadiantAll) radiantConsumedAnyFieldIds.Add(aq.Id);
                     AddFieldGroupsSplitByWeapon(allGroups, region, "융광종", "★사냥", allRegRadiants, remWithAfRad);
+                }
+                else
+                {
+                    if (afRadRanged.Count > 0 && !rangedAfPaired)
+                    {
+                        var combR = new List<QuestEntry>(rem);
+                        combR.AddRange(afRadNeutral);
+                        combR.AddRange(afRadRanged);
+                        foreach (var aq in afRadRanged) radiantConsumedAnyFieldIds.Add(aq.Id);
+                        foreach (var aq in afRadNeutral) radiantConsumedAnyFieldIds.Add(aq.Id);
+                        AddFieldGroupsSplitByWeapon(allGroups, region, "융광종", "★사냥", allRegRadiants, combR);
+                    }
+                    if (afRadMelee.Count > 0 && !meleeAfPaired)
+                    {
+                        var combM = new List<QuestEntry>(rem);
+                        combM.AddRange(afRadNeutral);
+                        combM.AddRange(afRadMelee);
+                        foreach (var aq in afRadMelee) radiantConsumedAnyFieldIds.Add(aq.Id);
+                        foreach (var aq in afRadNeutral) radiantConsumedAnyFieldIds.Add(aq.Id);
+                        AddFieldGroupsSplitByWeapon(allGroups, region, "융광종", "★사냥", allRegRadiants, combM);
+                    }
                 }
             }
             foreach (var id in radiantConsumedAnyFieldIds) usedAnyFieldIds.Add(id);
