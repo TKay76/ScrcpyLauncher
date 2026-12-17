@@ -1602,28 +1602,9 @@ namespace ScrcpyLauncher
                             }
                             return (IntPtr)1;
                         }
-                        else if (msg == WM_RBUTTONDOWN)
+                        else if (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP)
                         {
-                            lock (_stateLock)
-                            {
-                                if (_profile.EnableRightClick && _rightTouchId == 0)
-                                {
-                                    _rightTouchId = SLOT_RIGHT;
-                                    _client.InjectTouch(0, _rightTouchId, _profile.RightClickX, _profile.RightClickY);
-                                }
-                            }
-                            return (IntPtr)1;
-                        }
-                        else if (msg == WM_RBUTTONUP)
-                        {
-                            lock (_stateLock)
-                            {
-                                if (_profile.EnableRightClick && _rightTouchId != 0)
-                                {
-                                    _client.InjectTouch(1, _rightTouchId, _profile.RightClickX, _profile.RightClickY);
-                                    _rightTouchId = 0;
-                                }
-                            }
+                            // EnableRightClick==true is already handled above; swallow stray right-click while camera-locked
                             return (IntPtr)1;
                         }
                     }

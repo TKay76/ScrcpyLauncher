@@ -34,7 +34,6 @@ $outExe = Join-Path $dir "ScrcpyLauncher.exe"
   "$dir\Models.cs" `
   "$dir\AdbService.cs" `
   "$dir\UpdateChecker.cs" `
-  "$dir\FpsOverlayWindow.cs" `
   "$dir\KeymapModels.cs" `
   "$dir\ScrcpyControlClient.cs" `
   "$dir\InputHookEngine.cs" `
@@ -44,7 +43,11 @@ $outExe = Join-Path $dir "ScrcpyLauncher.exe"
   "$dir\ConnectionInfoHelper.cs" `
   "$dir\AudioMuteHelper.cs" `
   "$dir\QuestOcrService.cs" `
-  "$dir\MainWindow.cs"
+  "$dir\MainWindow.cs" `
+  "$dir\MainWindow.Theme.cs" `
+  "$dir\MainWindow.Mirror.cs" `
+  "$dir\MainWindow.Keymap.cs" `
+  "$dir\MainWindow.QuestCodex.cs"
 
 if ($LASTEXITCODE -ne 0) {
     throw "Build failed with exit code $LASTEXITCODE"

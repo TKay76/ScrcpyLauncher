@@ -584,7 +584,7 @@ namespace ScrcpyLauncher
             <StackPanel Orientation='Horizontal'>
               <TextBlock Text='HuntLink' FontSize='16' FontWeight='Bold' Foreground='{DynamicResource FgPrimary}'/>
               <Border Background='{DynamicResource AccentGoldSoftBg}' BorderBrush='{DynamicResource AccentGoldSoftBd}' BorderThickness='1' CornerRadius='5' Padding='4,1' Margin='4,0,0,0' VerticalAlignment='Center'>
-                <TextBlock x:Name='txtBrandVer' Text='v2.2.0' FontSize='9' FontWeight='Bold' Foreground='{DynamicResource AccentGoldSoftFg}'/>
+                <TextBlock x:Name='txtBrandVer' Text='v2.2.1' FontSize='9' FontWeight='Bold' Foreground='{DynamicResource AccentGoldSoftFg}'/>
               </Border>
             </StackPanel>
             <TextBlock Text='MHO PC Companion' FontSize='9.5' Foreground='{DynamicResource FgMuted}' Margin='1,-1,0,0'/>
