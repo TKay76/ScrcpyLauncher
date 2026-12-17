@@ -17,6 +17,7 @@ namespace ScrcpyLauncher
             public byte[] Data;
             public bool IsMove;
             public long PointerId;
+            public bool PooledTouchBuf;
         }
 
         private sealed class ControlSession
@@ -59,6 +60,33 @@ namespace ScrcpyLauncher
         private volatile int _nativeLongSide = 0;
         private volatile int _nativeShortSide = 0;
         private int _refreshingNativeSize = 0;
+
+        private readonly object _touchPoolLock = new object();
+        private readonly Stack<byte[]> _touchBufPool = new Stack<byte[]>(64);
+
+        private byte[] RentTouchBuf()
+        {
+            lock (_touchPoolLock)
+            {
+                if (_touchBufPool.Count > 0) return _touchBufPool.Pop();
+            }
+            return new byte[32];
+        }
+
+        private void ReturnTouchBuf(byte[] buf)
+        {
+            if (buf == null || buf.Length != 32) return;
+            lock (_touchPoolLock)
+            {
+                if (_touchBufPool.Count < 64) _touchBufPool.Push(buf);
+            }
+        }
+
+        private const string RemoteServerJar = "/data/local/tmp/huntlink-scrcpy-server.jar";
+        private string _pushedSerial = "";
+        private string _pushedJarPath = "";
+        private long _pushedJarLen = -1;
+        private DateTime _pushedJarUtc = DateTime.MinValue;
 
         public event Action<int, string> ConnectionFaulted;
 
@@ -267,10 +295,24 @@ namespace ScrcpyLauncher
                 string ver = (scrcpyVersion ?? "").TrimStart('v', 'V');
                 if (string.IsNullOrEmpty(ver)) ver = "3.2";
 
-                var pushRes = await _adb.RunAsync(_adb.AdbPath,
-                    string.Format("-s \"{0}\" push \"{1}\" /data/local/tmp/scrcpy-server.jar", serial, serverJar), 8000);
-                if (pushRes.ExitCode != 0)
-                    return Tuple.Create(false, "scrcpy-server 전송 실패: " + pushRes.Combined.Trim());
+                var jarInfo = new FileInfo(serverJar);
+                bool needPush = _pushedSerial != serial ||
+                                !string.Equals(_pushedJarPath, serverJar, StringComparison.OrdinalIgnoreCase) ||
+                                _pushedJarLen != jarInfo.Length ||
+                                _pushedJarUtc != jarInfo.LastWriteTimeUtc;
+
+                bool skippedPush = !needPush;
+                if (needPush)
+                {
+                    var pushRes = await _adb.RunAsync(_adb.AdbPath,
+                        string.Format("-s \"{0}\" push \"{1}\" {2}", serial, serverJar, RemoteServerJar), 8000);
+                    if (pushRes.ExitCode != 0)
+                        return Tuple.Create(false, "scrcpy-server 전송 실패: " + pushRes.Combined.Trim());
+                    _pushedSerial = serial;
+                    _pushedJarPath = serverJar;
+                    _pushedJarLen = jarInfo.Length;
+                    _pushedJarUtc = jarInfo.LastWriteTimeUtc;
+                }
 
                 if (!_isVirtualDisplay)
                     await ProbePhysicalDisplaySizeAsync(serial);
@@ -281,6 +323,38 @@ namespace ScrcpyLauncher
                     var pureRes = await ConnectNoVideoOnceAsync(serial, ver, displayId, width, height, 0, p => firstPort = p);
                     if (pureRes.Item1)
                         return pureRes;
+
+                    // If cached push was skipped (e.g. phone rebooted wiping /data/local/tmp), re-push once and retry
+                    if (skippedPush)
+                    {
+                        _pushedSerial = "";
+                        var pushRetry = await _adb.RunAsync(_adb.AdbPath,
+                            string.Format("-s \"{0}\" push \"{1}\" {2}", serial, serverJar, RemoteServerJar), 8000);
+                        if (pushRetry.ExitCode == 0)
+                        {
+                            _pushedSerial = serial;
+                            _pushedJarPath = serverJar;
+                            _pushedJarLen = jarInfo.Length;
+                            _pushedJarUtc = jarInfo.LastWriteTimeUtc;
+                            skippedPush = false;
+                            pureRes = await ConnectNoVideoOnceAsync(serial, ver, displayId, width, height, firstPort, p => firstPort = p);
+                            if (pureRes.Item1)
+                                return pureRes;
+                        }
+                    }
+                }
+                else if (skippedPush)
+                {
+                    _pushedSerial = "";
+                    var pushLegacy = await _adb.RunAsync(_adb.AdbPath,
+                        string.Format("-s \"{0}\" push \"{1}\" {2}", serial, serverJar, RemoteServerJar), 8000);
+                    if (pushLegacy.ExitCode == 0)
+                    {
+                        _pushedSerial = serial;
+                        _pushedJarPath = serverJar;
+                        _pushedJarLen = jarInfo.Length;
+                        _pushedJarUtc = jarInfo.LastWriteTimeUtc;
+                    }
                 }
 
                 // Automatic fallback for legacy scrcpy (< 2.1) servers
@@ -311,7 +385,7 @@ namespace ScrcpyLauncher
 
             string dispArg = string.IsNullOrWhiteSpace(displayId) ? "" : (" display_id=" + displayId);
             string shellCmd = string.Format(
-                "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server {0} scid={1} log_level=warn tunnel_forward=true video=false audio=false control=true clipboard_autosync=false cleanup=false send_device_meta=false send_dummy_byte=true{2}",
+                "CLASSPATH=" + RemoteServerJar + " app_process / com.genymobile.scrcpy.Server {0} scid={1} log_level=warn tunnel_forward=true video=false audio=false control=true clipboard_autosync=false cleanup=false send_device_meta=false send_dummy_byte=true{2}",
                 ver, scid, dispArg);
 
             var psi = new ProcessStartInfo
@@ -420,7 +494,7 @@ namespace ScrcpyLauncher
 
             string dispArg = string.IsNullOrWhiteSpace(displayId) ? "" : (" display_id=" + displayId);
             string shellCmd = string.Format(
-                "CLASSPATH=/data/local/tmp/scrcpy-server.jar app_process / com.genymobile.scrcpy.Server {0} scid={1} log_level=warn tunnel_forward=true video=true audio=false control=true clipboard_autosync=false cleanup=false max_fps=1 max_size=1024 video_bit_rate=100000 send_device_meta=false send_dummy_byte=true{2}",
+                "CLASSPATH=" + RemoteServerJar + " app_process / com.genymobile.scrcpy.Server {0} scid={1} log_level=warn tunnel_forward=true video=true audio=false control=true clipboard_autosync=false cleanup=false max_fps=1 max_size=1024 video_bit_rate=100000 send_device_meta=false send_dummy_byte=true{2}",
                 ver, scid, dispArg);
 
             var psi = new ProcessStartInfo
@@ -649,7 +723,20 @@ namespace ScrcpyLauncher
                     }
 
                     if (pkt.Data != null && s.CtrlStream != null)
-                        s.CtrlStream.Write(pkt.Data, 0, pkt.Data.Length);
+                    {
+                        try
+                        {
+                            s.CtrlStream.Write(pkt.Data, 0, pkt.Data.Length);
+                        }
+                        finally
+                        {
+                            if (pkt.PooledTouchBuf) ReturnTouchBuf(pkt.Data);
+                        }
+                    }
+                    else if (pkt.PooledTouchBuf)
+                    {
+                        ReturnTouchBuf(pkt.Data);
+                    }
                 }
             }
             catch (Exception ex)
@@ -659,33 +746,51 @@ namespace ScrcpyLauncher
             }
         }
 
-        private void EnqueuePacket(byte[] buf, bool isMove = false, long pointerId = 0)
+        private void EnqueuePacket(byte[] buf, bool isMove = false, long pointerId = 0, bool pooledTouchBuf = false)
         {
             var s = Volatile.Read(ref _session);
-            if (s == null || !s.Active || s.SendStop || s.IsFaulted || buf == null) return;
+            if (s == null || !s.Active || s.SendStop || s.IsFaulted || buf == null)
+            {
+                if (pooledTouchBuf) ReturnTouchBuf(buf);
+                return;
+            }
 
             bool queueSaturated = false;
+            byte[] evictedBuf = null;
+            bool returnNew = false;
             lock (s.QueueLock)
             {
-                if (!s.Active || s.SendStop || s.IsFaulted) return;
-
-                if (isMove)
+                if (!s.Active || s.SendStop || s.IsFaulted)
                 {
+                    returnNew = pooledTouchBuf;
+                }
+                else if (isMove)
+                {
+                    bool coalesced = false;
                     if (pointerId != 0)
                     {
                         LinkedListNode<QueuedPacket> existingMove;
                         if (s.PendingMoveByPointer.TryGetValue(pointerId, out existingMove))
                         {
                             // In-place coalesce keeps strict DOWN -> latest MOVE -> UP order with zero queue growth
+                            if (existingMove.Value.PooledTouchBuf) evictedBuf = existingMove.Value.Data;
                             existingMove.Value.Data = buf;
-                            return;
+                            existingMove.Value.PooledTouchBuf = pooledTouchBuf;
+                            coalesced = true;
                         }
                     }
-                    if (s.Queue.Count >= ControlSession.MaxQueueSize)
-                        return; // Drop excess MOVE without blocking Hook thread
-
-                    var node = s.Queue.AddLast(new QueuedPacket { Data = buf, IsMove = true, PointerId = pointerId });
-                    if (pointerId != 0) s.PendingMoveByPointer[pointerId] = node;
+                    if (!coalesced)
+                    {
+                        if (s.Queue.Count >= ControlSession.MaxQueueSize)
+                        {
+                            returnNew = pooledTouchBuf; // Drop excess MOVE without blocking Hook thread
+                        }
+                        else
+                        {
+                            var node = s.Queue.AddLast(new QueuedPacket { Data = buf, IsMove = true, PointerId = pointerId, PooledTouchBuf = pooledTouchBuf });
+                            if (pointerId != 0) s.PendingMoveByPointer[pointerId] = node;
+                        }
+                    }
                 }
                 else
                 {
@@ -696,13 +801,24 @@ namespace ScrcpyLauncher
                     if (s.Queue.Count >= ControlSession.MaxQueueSize)
                     {
                         queueSaturated = true;
+                        returnNew = pooledTouchBuf;
                     }
                     else
                     {
-                        s.Queue.AddLast(new QueuedPacket { Data = buf, IsMove = false, PointerId = pointerId });
+                        s.Queue.AddLast(new QueuedPacket { Data = buf, IsMove = false, PointerId = pointerId, PooledTouchBuf = pooledTouchBuf });
                     }
                 }
             }
+
+            if (evictedBuf != null) ReturnTouchBuf(evictedBuf);
+            if (returnNew)
+            {
+                ReturnTouchBuf(buf);
+                if (queueSaturated)
+                    FaultSession(s, "송신 큐 포화 (USB/Wi-Fi 응답 없음)");
+                return;
+            }
+            if (evictedBuf != null) return;
 
             if (queueSaturated)
             {
@@ -756,8 +872,8 @@ namespace ScrcpyLauncher
 
             ushort pressure = (action == 1) ? (ushort)0 : (ushort)0xFFFF;
 
-            // scrcpy INJECT_TOUCH_EVENT (32 bytes, big-endian)
-            byte[] buf = new byte[32];
+            // scrcpy INJECT_TOUCH_EVENT (32 bytes, big-endian, pooled zero-GC buffer)
+            byte[] buf = RentTouchBuf();
             buf[0] = 2; // SC_CONTROL_MSG_TYPE_INJECT_TOUCH_EVENT
             buf[1] = action;
             WriteInt64BE(buf, 2, pointerId);
@@ -769,7 +885,7 @@ namespace ScrcpyLauncher
             WriteInt32BE(buf, 24, 0);
             WriteInt32BE(buf, 28, 0);
 
-            EnqueuePacket(buf, action == 2, pointerId);
+            EnqueuePacket(buf, action == 2, pointerId, true);
         }
 
         // SC_CONTROL_MSG_TYPE_INJECT_KEYCODE (type = 0, 14 bytes):
@@ -846,6 +962,17 @@ namespace ScrcpyLauncher
             return false;
         }
 
+        // SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER (type = 10, 2 bytes: 0 = off, 1 = normal/on)
+        public bool SetDisplayPower(bool on)
+        {
+            if (!IsConnected) return false;
+            byte[] buf = new byte[2];
+            buf[0] = 10; // SC_CONTROL_MSG_TYPE_SET_DISPLAY_POWER
+            buf[1] = (byte)(on ? 1 : 0);
+            EnqueuePacket(buf);
+            return true;
+        }
+
         private static int ReadInt32BE(byte[] b, int o)
         {
             return (b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3];
@@ -883,10 +1010,23 @@ namespace ScrcpyLauncher
             s.SendStop = true;
             s.Active = false;
 
+            List<byte[]> orphaned = null;
             lock (s.QueueLock)
             {
+                if (s.Queue.Count > 0)
+                {
+                    orphaned = new List<byte[]>(s.Queue.Count);
+                    foreach (var q in s.Queue)
+                    {
+                        if (q.PooledTouchBuf && q.Data != null) orphaned.Add(q.Data);
+                    }
+                }
                 s.Queue.Clear();
                 s.PendingMoveByPointer.Clear();
+            }
+            if (orphaned != null)
+            {
+                for (int i = 0; i < orphaned.Count; i++) ReturnTouchBuf(orphaned[i]);
             }
             try { s.WakeSignal.Set(); } catch { }
 

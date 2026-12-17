@@ -23,7 +23,7 @@ namespace ScrcpyLauncher
 
     public static class UpdateChecker
     {
-        public const string CurrentVersion = "2.0.9";
+        public const string CurrentVersion = "2.2.0";
         public const string RepoOwner = "TKay76";
         public const string RepoName = "ScrcpyLauncher";
         public const string ReleasesPageUrl = "https://github.com/TKay76/ScrcpyLauncher/releases";
@@ -36,7 +36,7 @@ namespace ScrcpyLauncher
                 var info = new UpdateInfo { HasUpdate = false, LatestTag = "", ReleaseUrl = ReleasesPageUrl, ExeDownloadUrl = "", ExeSha256 = "" };
                 try
                 {
-                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
                     var req = (HttpWebRequest)WebRequest.Create(LatestApiUrl);
                     req.Method = "GET";
                     req.UserAgent = "ScrcpyLauncher/" + CurrentVersion;
@@ -116,7 +116,17 @@ namespace ScrcpyLauncher
                 string newExe = curExe + ".new";
                 try
                 {
-                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                    try
+                    {
+                        using (var testFs = new FileStream(newExe, FileMode.Create, FileAccess.Write, FileShare.None)) { }
+                        File.Delete(newExe);
+                    }
+                    catch (UnauthorizedAccessException)
+                    {
+                        return Tuple.Create(false, "현재 폴더에 쓰기 권한이 없습니다. 다운로드/바탕화면 폴더로 옮기거나 관리자 권한으로 실행해 주세요.");
+                    }
+
                     var req = (HttpWebRequest)WebRequest.Create(downloadUrl);
                     req.Method = "GET";
                     req.UserAgent = "ScrcpyLauncher/" + CurrentVersion;
@@ -170,14 +180,14 @@ namespace ScrcpyLauncher
                     string batContent =
                         "@echo off\r\n" +
                         "chcp 65001 >nul\r\n" +
-                        "timeout /t 1 /nobreak >nul\r\n" +
+                        "ping -n 2 127.0.0.1 >nul\r\n" +
                         "set /a tries=0\r\n" +
                         ":retry\r\n" +
                         "move /Y \"" + escNew + "\" \"" + escCur + "\" >nul 2>&1\r\n" +
                         "if errorlevel 1 (\r\n" +
                         "  set /a tries+=1\r\n" +
                         "  if %tries% LSS 15 (\r\n" +
-                        "    timeout /t 1 /nobreak >nul\r\n" +
+                        "    ping -n 2 127.0.0.1 >nul\r\n" +
                         "    goto retry\r\n" +
                         "  )\r\n" +
                         "  exit /b 1\r\n" +

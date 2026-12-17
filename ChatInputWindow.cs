@@ -31,6 +31,8 @@ namespace ScrcpyLauncher
 
         private readonly TextBox _tb;
         private readonly TextBlock _hint;
+        private readonly TextBlock _txtBadge;
+        private readonly Button _btnSend;
         private bool _submitted = false;
 
         public event Action<string> TextSubmitted;
@@ -62,6 +64,13 @@ namespace ScrcpyLauncher
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
+            _txtBadge = new TextBlock
+            {
+                Text = Loc.T("chat_badge"),
+                FontSize = 11,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White
+            };
             var badge = new Border
             {
                 Background = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#0284C7")),
@@ -69,13 +78,7 @@ namespace ScrcpyLauncher
                 Padding = new Thickness(7, 2, 7, 2),
                 Margin = new Thickness(0, 0, 9, 0),
                 VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = "채팅 · 검색",
-                    FontSize = 11,
-                    FontWeight = FontWeights.Bold,
-                    Foreground = Brushes.White
-                }
+                Child = _txtBadge
             };
             Grid.SetColumn(badge, 0);
             grid.Children.Add(badge);
@@ -93,7 +96,7 @@ namespace ScrcpyLauncher
             };
             _hint = new TextBlock
             {
-                Text = "한글·영문·숫자 입력 후 Enter (Esc 취소)",
+                Text = Loc.T("chat_hint"),
                 FontSize = 12.5,
                 Foreground = new SolidColorBrush((Color)ColorConverter.ConvertFromString("#94A3B8")),
                 IsHitTestVisible = false,
@@ -109,9 +112,9 @@ namespace ScrcpyLauncher
             Grid.SetColumn(inputGrid, 1);
             grid.Children.Add(inputGrid);
 
-            var btnSend = new Button
+            _btnSend = new Button
             {
-                Content = "전송 ↵",
+                Content = Loc.T("chat_send"),
                 Height = 28,
                 Padding = new Thickness(10, 2, 10, 2),
                 Margin = new Thickness(8, 0, 0, 0),
@@ -122,9 +125,9 @@ namespace ScrcpyLauncher
                 BorderThickness = new Thickness(0),
                 Cursor = Cursors.Hand
             };
-            btnSend.Click += (s, e) => SubmitAndHide();
-            Grid.SetColumn(btnSend, 2);
-            grid.Children.Add(btnSend);
+            _btnSend.Click += (s, e) => SubmitAndHide();
+            Grid.SetColumn(_btnSend, 2);
+            grid.Children.Add(_btnSend);
 
             border.Child = grid;
             Content = border;
@@ -148,6 +151,13 @@ namespace ScrcpyLauncher
                 if (IsVisible && !_submitted)
                     CancelAndHide();
             };
+        }
+
+        public void RefreshLanguage()
+        {
+            _txtBadge.Text = Loc.T("chat_badge");
+            _hint.Text = Loc.T("chat_hint");
+            _btnSend.Content = Loc.T("chat_send");
         }
 
         public void OpenForTarget(IntPtr targetHwnd)

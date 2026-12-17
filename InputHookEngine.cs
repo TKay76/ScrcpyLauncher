@@ -17,7 +17,8 @@ namespace ScrcpyLauncher
         private IntPtr _mouseHook = IntPtr.Zero;
         private LowLevelProc _kbProc;
         private LowLevelProc _mouseProc;
-        private System.Threading.Timer _tickTimer;
+        private Thread _pacingThread;
+        private ManualResetEvent _pacingStop;
 
         private bool _active = false;
         private bool _isPaused = false;
@@ -328,8 +329,42 @@ namespace ScrcpyLauncher
                 try { timeBeginPeriod(1); _hiResTimerActive = true; } catch { }
             }
             _active = true;
-            _tickTimer = new System.Threading.Timer(EngineTick, null, 5, 5);
+            _pacingStop = new ManualResetEvent(false);
+            _pacingThread = new Thread(PacingLoop)
+            {
+                IsBackground = true,
+                Priority = ThreadPriority.AboveNormal,
+                Name = "HuntLinkInputPacing"
+            };
+            _pacingThread.Start();
             return true;
+        }
+
+        private void PacingLoop()
+        {
+            var sw = Stopwatch.StartNew();
+            double nextMs = 4.5;
+            while (_active)
+            {
+                var stopEvt = _pacingStop;
+                if (stopEvt == null) break;
+                double rem = nextMs - sw.Elapsed.TotalMilliseconds;
+                int waitMs = rem >= 1.0 ? Math.Min(6, (int)rem) : 1;
+                try
+                {
+                    if (stopEvt.WaitOne(waitMs)) break;
+                }
+                catch { break; }
+                if (!_active) break;
+
+                double nowMs = sw.Elapsed.TotalMilliseconds;
+                if (nowMs + 0.5 >= nextMs)
+                {
+                    EngineTick(null);
+                    nextMs += 4.5;
+                    if (nextMs < nowMs - 20.0) nextMs = nowMs + 4.5;
+                }
+            }
         }
 
         public void Stop()
@@ -337,10 +372,19 @@ namespace ScrcpyLauncher
             if (!_active) return;
             _active = false;
             _isPaused = false;
-            if (_tickTimer != null)
+            if (_pacingStop != null)
             {
-                _tickTimer.Dispose();
-                _tickTimer = null;
+                try { _pacingStop.Set(); } catch { }
+            }
+            if (_pacingThread != null && Thread.CurrentThread != _pacingThread && _pacingThread.IsAlive)
+            {
+                try { _pacingThread.Join(300); } catch { }
+            }
+            _pacingThread = null;
+            if (_pacingStop != null)
+            {
+                try { _pacingStop.Dispose(); } catch { }
+                _pacingStop = null;
             }
             if (_hiResTimerActive)
             {
@@ -431,7 +475,7 @@ namespace ScrcpyLauncher
                 bool anyHeld;
                 lock (_stateLock)
                 {
-                    anyHeld = _joyTouchId != 0 || _camTouchId != 0 || _wheelTouchId != 0 || _heldKeys.Count > 0 || _leftTouchId != 0 || _rightTouchId != 0 || _manualTouchId != 0;
+                    anyHeld = _joyTouchId != 0 || _camTouchId != 0 || _wheelTouchId != 0 || _heldKeys.Count > 0 || _leftTouchId != 0 || _rightTouchId != 0 || _manualTouchId != 0 || _camToggleHeld;
                 }
                 if (anyHeld) ReleaseAllInputs();
             }

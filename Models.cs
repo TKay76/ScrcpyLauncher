@@ -115,6 +115,9 @@ namespace ScrcpyLauncher
         public int VideoBufferMs { get; set; }
         public bool AutoChatBarOnInput { get; set; }
         public bool RawPcmAudio { get; set; }
+        public string Theme { get; set; }
+        public string HwDec { get; set; }
+        public string RenderVsync { get; set; }
 
         public LauncherSettings()
         {
@@ -158,6 +161,9 @@ namespace ScrcpyLauncher
             SelectedVisualPreset = "1080p";
             AutoChatBarOnInput = true;
             RawPcmAudio = true;
+            Theme = "light";
+            HwDec = "auto";
+            RenderVsync = "auto";
         }
 
         public static string GetSettingsPath()
@@ -176,7 +182,12 @@ namespace ScrcpyLauncher
                     var serializer = new JavaScriptSerializer();
                     var loaded = serializer.Deserialize<LauncherSettings>(json);
                     if (loaded != null)
+                    {
+                        if (string.IsNullOrWhiteSpace(loaded.Theme)) loaded.Theme = "light";
+                        if (string.IsNullOrWhiteSpace(loaded.HwDec)) loaded.HwDec = "auto";
+                        if (string.IsNullOrWhiteSpace(loaded.RenderVsync)) loaded.RenderVsync = "auto";
                         return loaded;
+                    }
                 }
             }
             catch (Exception ex)

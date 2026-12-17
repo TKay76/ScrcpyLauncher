@@ -66,7 +66,7 @@ namespace ScrcpyLauncher
         private static void InitTable()
         {
             // Window & Header
-            A("win_title", "HuntLink v2.0.9 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.0.9 — MHO PC Launcher", "HuntLink v2.0.9 — MHO PC ランチャー");
+            A("win_title", "HuntLink v2.2.0 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.2.0 — MHO PC Launcher", "HuntLink v2.2.0 — MHO PC ランチャー");
             A("scrcpy_checking", "scrcpy 확인 중...", "Checking scrcpy...", "scrcpy 確認中...");
             A("scrcpy_ready", "scrcpy 준비됨", "scrcpy Ready", "scrcpy 準備完了");
             A("scrcpy_ready_ver", "scrcpy {0} 준비됨", "scrcpy {0} Ready", "scrcpy {0} 準備完了");
@@ -99,11 +99,44 @@ namespace ScrcpyLauncher
 
             // HuntLink v2.0 Home, Presets, Quest, Codex, Advanced
             A("lbl_presets_title", "화면 · 성능 원클릭 프리셋", "One-Click Display & Performance Presets", "ワンクリック映像・性能プリセット");
-            A("preset_1080", "추천 1080p", "Recommended 1080p", "おすすめ 1080p");
-            A("preset_1440", "고화질 1440p", "High-Res 1440p", "高画質 1440p");
-            A("preset_monitor", "내 모니터 맞춤", "Match Monitor", "モニター解像度");
-            A("preset_native", "기기 본체 화면", "Native Device Screen", "端末本体画面");
-            A("preset_wifi", "무선 안정", "Wi-Fi Smooth", "無線安定");
+            A("preset_1080", "⭐ 추천 1080p", "⭐ Rec 1080p", "⭐ おすすめ 1080p");
+            A("preset_cool", "❄️ 저발열 720p", "❄️ Cool 720p", "❄️ 低発熱 720p");
+            A("preset_1440", "💎 고화질 1440p", "💎 1440p", "💎 高画質 1440p");
+            A("preset_monitor", "🖥️ 내 모니터 맞춤", "🖥️ Monitor", "🖥️ モニター");
+            A("preset_native", "📱 기기 본체 화면", "📱 Native", "📱 端末画面");
+            A("preset_wifi", "📶 무선 안정", "📶 Wi-Fi", "📶 無線安定");
+            A("btn_theme_dark", "🌙 다크 모드", "🌙 Dark Mode", "🌙 ダーク");
+            A("btn_theme_light", "☀️ 라이트 모드", "☀️ Light Mode", "☀️ ライト");
+            A("lbl_hwdec", "디코더", "Decoder", "デコーダ");
+            A("lbl_vsync", "수직동기", "VSync", "VSync");
+            A("cmb_hwdec_auto", "자동 (기본)", "Auto (Default)", "自動 (既定)");
+            A("cmb_hwdec_d3d11", "D3D11VA (GPU)", "D3D11VA (GPU)", "D3D11VA (GPU)");
+            A("cmb_hwdec_sw", "소프트웨어 (CPU)", "Software (CPU)", "ソフトウェア (CPU)");
+            A("cmb_vsync_auto", "자동", "Auto", "自動");
+            A("cmb_vsync_off", "끄기 (최저지연)", "Off (Min Latency)", "オフ (最低遅延)");
+            A("cmb_vsync_on", "켜기 (부드러움)", "On (Smooth)", "オン (滑らか)");
+            A("cmb_renderer_d3d11", "D3D11 강제", "Force D3D11", "D3D11 強制");
+            A("g_hwdec_t", "PC 하드웨어 디코더 (--hwdec)", "PC Video Decoder (--hwdec)", "PC ビデオデコーダ (--hwdec)");
+            A("g_hwdec_b", "기본은 자동(GPU 가속)입니다. 듀얼 GPU 노트북이나 드라이버 호환 문제로 영상이 주기적으로 끊길 때 D3D11VA 또는 소프트웨어(CPU)를 선택해 보세요.", "Defaults to Auto (GPU). Switch to D3D11VA or Software (CPU) if dual-GPU laptop drivers cause periodic video stutter.", "既定は自動(GPU)です。デュアルGPUノート等で周期的なカクつきが出る場合は D3D11VA やソフトウェアを試してください。");
+            A("g_vsync_t", "수직동기화 (SDL_HINT_RENDER_VSYNC)", "Renderer VSync (SDL_HINT_RENDER_VSYNC)", "垂直同期 (SDL_HINT_RENDER_VSYNC)");
+            A("g_vsync_b", "끄기(0)는 입력 지연을 최소화하고, 켜기(1)는 144Hz+ 고주사율 모니터에서 60fps 영상의 주기적 떨림(judder)을 완화할 수 있습니다.", "Off (0) minimizes display latency; On (1) can smooth 60fps frame pacing on 144Hz+ high-refresh monitors.", "オフ(0)は遅延を最小化し、オン(1)は144Hz+モニターでの60fps映像の微振動(ジャダー)を軽減できます。");
+            A("tele_title", "실시간 세션 · 성능 모니터", "Live Session & Performance Monitor", "リアルタイム性能・セッション状況");
+            A("tele_idle", "대기 중", "Standby", "待機中");
+            A("tele_running_df", "실행 중 · DirectFlip 최저지연", "Running · DirectFlip Low-Latency", "実行中 · DirectFlip 低遅延");
+            A("tele_running_ov", "실행 중 · 오버레이 활성", "Running · Overlay Active", "実行中 · オーバーレイ有効");
+            A("tele_lbl_spec", "적용 스펙", "Active Spec", "適用スペック");
+            A("tele_lbl_fps", "실시간 FPS", "Live FPS", "現在 FPS");
+            A("tele_lbl_skip", "프레임 스킵", "Frame Skips", "フレームスキップ");
+            A("tele_lbl_temp", "기기 상태", "Device Thermal", "端末温度");
+            A("tele_tip_idle", "미러링을 시작하면 실시간 FPS·스킵·발열과 스터터링 원인을 자동으로 분석합니다.", "Start mirroring to monitor live FPS, skips, thermal status, and auto-diagnose stutter causes.", "ミラーリングを開始するとリアルタイムFPS・スキップ・発熱とカクつき原因を自動診断します。");
+            A("g_pcool_t", "저발열 720p 프리셋", "Cool 720p Preset", "低発熱 720p プリセット");
+            A("g_pcool_b", "창모드·장시간 플레이 추천: H.264 · 10Mbps · 1280x720 가상 디스플레이 · 무압축 오디오(USB)로 GPU·인코더 부하와 발열을 크게 줄입니다.", "Best for windowed & long sessions: H.264 · 10Mbps · 1280x720 Virtual Display · Raw PCM (USB) to sharply cut GPU/encoder load and heat.", "ウィンドウ表示・長時間プレイ向け: H.264・10Mbps・1280x720仮想画面・非圧縮音声(USB)で発熱と負荷を大幅軽減。");
+            A("btn_screen_off", "🌙 폰 끄기", "🌙 Screen Off", "🌙 画面オフ");
+            A("g_scroff_t", "폰 화면만 끄기 (OLED 발열 차단)", "Turn Phone Screen Off (Cut OLED Heat)", "端末画面のみオフ (OLED発熱防止)");
+            A("g_scroff_b", "미러링·가상 디스플레이를 유지한 채 스마트폰 물리 화면만 안전하게 끕니다. (폰 전원 버튼으로 끄면 검은 화면이 되니 이 버튼을 사용하세요)", "Safely turns off the phone's physical OLED screen while keeping mirroring & Virtual Display active (unlike pressing the physical power button).", "ミラーリングや仮想画面を維持したままスマホ本体の画面だけを安全に消灯します（電源ボタンの暗転を回避）。");
+            A("chat_badge", "채팅 · 검색", "Chat · Search", "チャット・検索");
+            A("chat_hint", "한글·영문·숫자 입력 후 Enter (Esc 취소)", "Type text & press Enter (Esc to cancel)", "文字を入力して Enter (Esc でキャンセル)");
+            A("chat_send", "전송 ↵", "Send ↵", "送信 ↵");
             A("chk_auto_mute_bg", "다른 창 이동 시 음소거", "Auto-Mute in Background", "他ウィンドウ時ミュート");
             A("chk_quest_nest_first", "둥지 퀘스트 먼저 보기", "Show Nest Quests First", "巣クエストを上に表示");
             A("g_pmon_t", "내 모니터 맞춤 프리셋", "Match Monitor Preset", "モニター解像度プリセット");

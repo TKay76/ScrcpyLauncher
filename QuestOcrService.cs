@@ -278,6 +278,16 @@ namespace ScrcpyLauncher
             }
         }
 
+        private static double ComputeOcrScale(double videoWidthPx)
+        {
+            if (videoWidthPx <= 1.0) return 2.0;
+            // Keep effective crop resolution at 1080p x 2 (3840px virtual full-frame) so 720p/small windows stay sharp
+            double s = 3840.0 / videoWidthPx;
+            if (s < 2.0) return 2.0;
+            if (s > 4.0) return 4.0;
+            return s;
+        }
+
         public static Tuple<Bitmap, Bitmap> CropQuestRegionsFromBitmap(Bitmap full, int videoW, int videoH)
         {
             if (full == null) return null;
@@ -313,7 +323,8 @@ namespace ScrcpyLauncher
             int rh = Math.Min(ch - ry, (int)Math.Round(vh * 0.115));
             if (rw < 80 || rh < 24) return null;
 
-            var bodyScaled = new Bitmap(rw * 2, rh * 2, PixelFormat.Format32bppArgb);
+            double scale = ComputeOcrScale(vw);
+            var bodyScaled = new Bitmap(Math.Max(160, (int)Math.Round(rw * scale)), Math.Max(48, (int)Math.Round(rh * scale)), PixelFormat.Format32bppArgb);
             using (var sg = Graphics.FromImage(bodyScaled))
             {
                 sg.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -327,7 +338,7 @@ namespace ScrcpyLauncher
             int th = Math.Min(ch - ty, (int)Math.Round(vh * 0.065));
             if (rw >= 80 && th >= 14)
             {
-                titleScaled = new Bitmap(rw * 2, th * 2, PixelFormat.Format32bppArgb);
+                titleScaled = new Bitmap(Math.Max(160, (int)Math.Round(rw * scale)), Math.Max(28, (int)Math.Round(th * scale)), PixelFormat.Format32bppArgb);
                 using (var tg = Graphics.FromImage(titleScaled))
                 {
                     tg.InterpolationMode = InterpolationMode.HighQualityBicubic;
@@ -1202,7 +1213,11 @@ namespace ScrcpyLauncher
             new QuestTitleTemplate { Title = "심홍색 고기 요리 마이스터", Region = "둥지", IsNest = true, TargetMonster = "오도가론", ActionType = "사냥", ObjectiveText = "둥지에서 오도가론 사냥(난이도V)" },
             new QuestTitleTemplate { Title = "하얀 열차", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 라도발킨", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 라도발킨 사냥(난이도V)" },
             new QuestTitleTemplate { Title = "목욕탕 방어 대작전", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 쥬라토도스", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 쥬라토도스 사냥(난이도V)" },
-            new QuestTitleTemplate { Title = "고백 대소동", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 안쟈나프", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 안쟈나프 사냥(난이도V)" }
+            new QuestTitleTemplate { Title = "고백 대소동", Region = "둥지", IsNest = true, Species = "융광종", TargetMonster = "융광종 안쟈나프", ActionType = "사냥", ObjectiveText = "둥지에서 융광종 안쟈나프 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "시원함의 비결", Region = "둥지", IsNest = true, TargetMonster = "레이기에나", ActionType = "사냥", ObjectiveText = "둥지에서 레이기에나 사냥(난이도V)" },
+            new QuestTitleTemplate { Title = "배움에는 끝이 없다", Region = "둥지", IsNest = true, TargetMonster = "레이기에나", ActionType = "포획", ObjectiveText = "둥지에서 레이기에나 포획(난이도V)" },
+            new QuestTitleTemplate { Title = "도덕 없는 감정가", Region = "둥지", IsNest = true, TargetMonster = "쿠루루야크", ActionType = "포획", ObjectiveText = "둥지에서 쿠루루야크 포획(난이도V)" },
+            new QuestTitleTemplate { Title = "한 걸음 모자란 검극", Region = "둥지", IsNest = true, TargetMonster = "도스기르오스", ActionType = "포획", ObjectiveText = "둥지에서 도스기르오스 포획(난이도V)" }
         };
 
         private static List<QuestTitleTemplate> _learnedTitleCache = null;
@@ -1225,7 +1240,19 @@ namespace ScrcpyLauncher
                         string json = File.ReadAllText(path, System.Text.Encoding.UTF8);
                         var ser = new System.Web.Script.Serialization.JavaScriptSerializer();
                         var loaded = ser.Deserialize<List<QuestTitleTemplate>>(json);
-                        if (loaded != null) _learnedTitleCache = loaded;
+                        if (loaded != null)
+                        {
+                            // Auto-prune entries superseded by built-in templates or OCR typos of built-ins
+                            var pruned = new List<QuestTitleTemplate>();
+                            for (int i = 0; i < loaded.Count; i++)
+                            {
+                                string nk = NormalizeTitleKey(loaded[i].Title);
+                                if (string.IsNullOrEmpty(nk)) continue;
+                                if (MatchTitleInList(nk, BuiltInTitleTemplates) != null) continue;
+                                pruned.Add(loaded[i]);
+                            }
+                            _learnedTitleCache = pruned;
+                        }
                     }
                 }
                 catch { }
@@ -1286,32 +1313,39 @@ namespace ScrcpyLauncher
             }
         }
 
+        private static QuestTitleTemplate MatchTitleInList(string norm, IList<QuestTitleTemplate> list)
+        {
+            if (string.IsNullOrEmpty(norm) || norm.Length < 3 || list == null) return null;
+            QuestTitleTemplate best = null;
+            int bestDist = int.MaxValue;
+
+            for (int i = 0; i < list.Count; i++)
+            {
+                string target = NormalizeTitleKey(list[i].Title);
+                if (string.IsNullOrEmpty(target)) continue;
+                if (norm == target) return list[i];
+
+                // Allow 1-char substitution on exact 4-char titles (e.g. "하얀 일차" -> "하얀 열차")
+                bool allowFourCharSub = (target.Length == 4 && norm.Length == 4);
+                int maxAllowed = target.Length >= 8 ? 2 : (target.Length >= 5 ? 1 : 0);
+                int effMax = allowFourCharSub ? 1 : maxAllowed;
+                if (!allowFourCharSub && Math.Abs(norm.Length - target.Length) > maxAllowed) continue;
+
+                int d = Levenshtein(norm, target);
+                if (d <= effMax && d < bestDist)
+                {
+                    bestDist = d;
+                    best = list[i];
+                }
+            }
+            return best;
+        }
+
         public static QuestTitleTemplate MatchTitleTemplate(string ocrLine)
         {
             string norm = NormalizeTitleKey(ocrLine);
             if (norm.Length < 3) return null;
-
-            var all = GetAllTitleTemplates();
-            QuestTitleTemplate best = null;
-            int bestDist = int.MaxValue;
-
-            for (int i = 0; i < all.Count; i++)
-            {
-                string target = NormalizeTitleKey(all[i].Title);
-                if (string.IsNullOrEmpty(target)) continue;
-                if (norm == target) return all[i];
-
-                int maxAllowed = target.Length >= 8 ? 2 : (target.Length >= 5 ? 1 : 0);
-                if (Math.Abs(norm.Length - target.Length) > maxAllowed) continue;
-
-                int d = Levenshtein(norm, target);
-                if (d <= maxAllowed && d < bestDist)
-                {
-                    bestDist = d;
-                    best = all[i];
-                }
-            }
-            return best;
+            return MatchTitleInList(norm, GetAllTitleTemplates());
         }
 
         public static Bitmap CropQuestListFromBitmap(Bitmap full, int videoW, int videoH)
@@ -1338,7 +1372,8 @@ namespace ScrcpyLauncher
             int rh = Math.Min(ch - ry, (int)Math.Round(vh * 0.875));
             if (rw < 60 || rh < 80) return null;
 
-            var scaled = new Bitmap(rw * 2, rh * 2, PixelFormat.Format32bppArgb);
+            double scale = ComputeOcrScale(vw);
+            var scaled = new Bitmap(Math.Max(120, (int)Math.Round(rw * scale)), Math.Max(160, (int)Math.Round(rh * scale)), PixelFormat.Format32bppArgb);
             using (var sg = Graphics.FromImage(scaled))
             {
                 sg.InterpolationMode = InterpolationMode.HighQualityBicubic;

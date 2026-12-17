@@ -375,17 +375,33 @@ namespace ScrcpyLauncher
             return Tuple.Create(false, "무선 연결 실패: " + combined, target);
         }
 
+        public static string ParseWifiIpFromRoute(string routeOutput)
+        {
+            if (string.IsNullOrWhiteSpace(routeOutput)) return "";
+            foreach (var rawLine in routeOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.Trim();
+                // Ignore VPN / cellular / loopback interfaces (e.g. tun0 from AdGuard, rmnet, lo, dummy)
+                if (!Regex.IsMatch(line, @"\bdev\s+(?:wlan|eth)\w*\b", RegexOptions.IgnoreCase))
+                    continue;
+                var m = Regex.Match(line, @"\bsrc\s+(\d+\.\d+\.\d+\.\d+)");
+                if (m.Success) return m.Groups[1].Value;
+            }
+            return "";
+        }
+
         private async Task<string> GetDeviceWifiIpAsync(string serial)
         {
-            var res = await RunAsync(AdbPath, string.Format("-s \"{0}\" shell ip -f inet addr show wlan0", serial), 5000);
-            var m = Regex.Match(res.StdOut ?? "", @"inet\s+(\d+\.\d+\.\d+\.\d+)/");
-            if (m.Success) return m.Groups[1].Value;
+            var ifaces = new[] { "wlan0", "wlan1" };
+            for (int i = 0; i < ifaces.Length; i++)
+            {
+                var rIf = await RunAsync(AdbPath, string.Format("-s \"{0}\" shell ip -f inet addr show {1}", serial, ifaces[i]), 5000);
+                var mIf = Regex.Match(rIf.StdOut ?? "", @"inet\s+(\d+\.\d+\.\d+\.\d+)/");
+                if (mIf.Success) return mIf.Groups[1].Value;
+            }
 
-            res = await RunAsync(AdbPath, string.Format("-s \"{0}\" shell ip route", serial), 5000);
-            m = Regex.Match(res.StdOut ?? "", @"src\s+(\d+\.\d+\.\d+\.\d+)");
-            if (m.Success) return m.Groups[1].Value;
-
-            return "";
+            var res = await RunAsync(AdbPath, string.Format("-s \"{0}\" shell ip route", serial), 5000);
+            return ParseWifiIpFromRoute(res.StdOut ?? "");
         }
 
         public async Task<Tuple<List<string>, string>> GetVideoEncodersAsync(string serial, string codecFilter)
