@@ -644,6 +644,164 @@ namespace ScrcpyLauncher
             catch { }
         }
 
+        private class PcClipboardSnapshot
+        {
+            public bool Captured;
+            public bool WasEmpty;
+            public string Text;
+            public System.Windows.Media.Imaging.BitmapSource Image;
+            public string[] FileDrops;
+        }
+
+        private PcClipboardSnapshot CapturePcClipboardSnapshot()
+        {
+            try
+            {
+                var snap = new PcClipboardSnapshot();
+                if (Clipboard.ContainsFileDropList())
+                {
+                    var list = Clipboard.GetFileDropList();
+                    if (list != null && list.Count > 0)
+                    {
+                        var arr = new string[list.Count];
+                        list.CopyTo(arr, 0);
+                        snap.FileDrops = arr;
+                        snap.Captured = true;
+                        return snap;
+                    }
+                }
+                if (Clipboard.ContainsImage())
+                {
+                    var img = Clipboard.GetImage();
+                    if (img != null)
+                    {
+                        var wb = new System.Windows.Media.Imaging.WriteableBitmap(img);
+                        if (wb.CanFreeze) wb.Freeze();
+                        snap.Image = wb;
+                        snap.Captured = true;
+                        return snap;
+                    }
+                }
+                if (Clipboard.ContainsText())
+                {
+                    snap.Text = Clipboard.GetText();
+                    snap.Captured = true;
+                    return snap;
+                }
+                var dataObj = Clipboard.GetDataObject();
+                if (dataObj == null)
+                {
+                    snap.WasEmpty = true;
+                    snap.Captured = true;
+                    return snap;
+                }
+                string[] formats = dataObj.GetFormats(false);
+                if (formats == null || formats.Length == 0)
+                {
+                    snap.WasEmpty = true;
+                    snap.Captured = true;
+                    return snap;
+                }
+                return null;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async Task<bool> TryRestorePcClipboardSnapshotAsync(PcClipboardSnapshot snap)
+        {
+            if (snap == null || !snap.Captured) return false;
+            for (int attempt = 0; attempt < 3; attempt++)
+            {
+                bool failed = false;
+                try
+                {
+                    if (snap.FileDrops != null && snap.FileDrops.Length > 0)
+                    {
+                        var col = new System.Collections.Specialized.StringCollection();
+                        col.AddRange(snap.FileDrops);
+                        Clipboard.SetFileDropList(col);
+                    }
+                    else if (snap.Image != null)
+                    {
+                        Clipboard.SetImage(snap.Image);
+                    }
+                    else if (snap.Text != null)
+                    {
+                        Clipboard.SetText(snap.Text);
+                    }
+                    else if (snap.WasEmpty)
+                    {
+                        Clipboard.Clear();
+                    }
+                    return true;
+                }
+                catch
+                {
+                    failed = true;
+                }
+                if (failed && attempt < 2)
+                    await Task.Delay(40);
+            }
+            return false;
+        }
+
+        private async Task RestorePcClipboardAfterChatAsync(PcClipboardSnapshot snap, string sentText, int seq, bool usedPcClipboardDirect)
+        {
+            if (snap == null || !snap.Captured || string.IsNullOrEmpty(sentText)) return;
+            if (snap.Text == sentText) return;
+
+            if (usedPcClipboardDirect)
+            {
+                await Task.Delay(260);
+                if (seq != _chatClipRestoreSeq || _isClosing) return;
+                try
+                {
+                    if (Clipboard.ContainsText() && Clipboard.GetText() == sentText)
+                        await TryRestorePcClipboardSnapshotAsync(snap);
+                }
+                catch { }
+
+                await Task.Delay(260);
+                if (seq != _chatClipRestoreSeq || _isClosing) return;
+                try
+                {
+                    if (Clipboard.ContainsText() && Clipboard.GetText() == sentText)
+                        await TryRestorePcClipboardSnapshotAsync(snap);
+                }
+                catch { }
+                return;
+            }
+
+            for (int i = 0; i < 16; i++)
+            {
+                await Task.Delay(60);
+                if (seq != _chatClipRestoreSeq || _isClosing) return;
+                bool matched = false;
+                try
+                {
+                    matched = Clipboard.ContainsText() && Clipboard.GetText() == sentText;
+                }
+                catch { }
+                if (matched)
+                {
+                    await Task.Delay(35);
+                    if (seq != _chatClipRestoreSeq || _isClosing) return;
+                    bool stillMatched = false;
+                    try
+                    {
+                        stillMatched = Clipboard.ContainsText() && Clipboard.GetText() == sentText;
+                    }
+                    catch { }
+                    if (stillMatched)
+                        await TryRestorePcClipboardSnapshotAsync(snap);
+                    return;
+                }
+            }
+        }
+
         private async void SendChatTextToGameAsync(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
@@ -677,9 +835,9 @@ namespace ScrcpyLauncher
                     }
                 }
 
-                // Primary path (Keymap & Gamepad modes — scrcpy runs --no-clipboard-autosync):
-                // Do NOT touch PC Clipboard so scrcpy autosync never races with semclipboard;
-                // restore game window focus first, then inject & paste through our single control socket!
+                // Primary path (Keymap & Gamepad modes — ScrcpyControlClient keeps clipboard_autosync=false):
+                // Restore game window focus first, inject & paste through our single control socket,
+                // and when scrcpy clipboard autosync is ON, back up & restore the PC clipboard so F2 chat doesn't overwrite it!
                 if (_controlClient != null && _controlClient.IsConnected)
                 {
                     if (hwnd != IntPtr.Zero)
@@ -687,9 +845,15 @@ namespace ScrcpyLauncher
                         SetForegroundWindow(hwnd);
                         await Task.Delay(45);
                     }
+                    bool syncEnabled = (_chkClipboardSync == null || _chkClipboardSync.IsChecked == true);
+                    PcClipboardSnapshot clipSnap = syncEnabled ? CapturePcClipboardSnapshot() : null;
                     if (_controlClient.SetClipboardAndPaste(text))
                     {
                         AppendLog("[채팅·검색] 전송 완료: " + text);
+                        if (syncEnabled && clipSnap != null)
+                        {
+                            var _ = RestorePcClipboardAfterChatAsync(clipSnap, text, ++_chatClipRestoreSeq, false);
+                        }
                         return;
                     }
                 }
@@ -700,8 +864,9 @@ namespace ScrcpyLauncher
                     return;
                 }
 
-                // Fallback for Gamepad / Normal mode (when auxiliary control client is not connected):
-                // Set PC clipboard and send Ctrl+V to focused scrcpy window so scrcpy pastes UTF-8 directly into Android!
+                // Fallback for Normal mode (when auxiliary control client is not connected):
+                // Back up PC clipboard, set chat text and send Ctrl+V to focused scrcpy window, then restore PC clipboard!
+                PcClipboardSnapshot fallbackSnap = CapturePcClipboardSnapshot();
                 try { Clipboard.SetText(text); } catch { }
                 if (hwnd != IntPtr.Zero)
                 {
@@ -711,6 +876,10 @@ namespace ScrcpyLauncher
                     keybd_event(0x56, 0, 0, UIntPtr.Zero);               // V down
                     keybd_event(0x56, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); // V up
                     keybd_event(0x11, 0, KEYEVENTF_KEYUP, UIntPtr.Zero); // Ctrl up
+                }
+                if (fallbackSnap != null)
+                {
+                    var _ = RestorePcClipboardAfterChatAsync(fallbackSnap, text, ++_chatClipRestoreSeq, true);
                 }
                 AppendLog("[채팅·검색] 붙여넣기 전송 완료: " + text);
             }

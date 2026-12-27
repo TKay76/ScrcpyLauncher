@@ -85,6 +85,7 @@ namespace ScrcpyLauncher
             if (_btnPresetNative != null) _btnPresetNative.Content = Loc.T("preset_native");
             if (_btnPresetWifi != null) _btnPresetWifi.Content = Loc.T("preset_wifi");
             if (_chkAutoMuteBg != null) _chkAutoMuteBg.Content = Loc.T("chk_auto_mute_bg");
+            if (_chkClipboardSync != null) _chkClipboardSync.Content = Loc.T("chk_clipboard_sync");
             if (_chkQuestNestFirst != null) _chkQuestNestFirst.Content = Loc.T("chk_quest_nest_first");
             SetTextByName(root, "lblHomeQuestTitle", Loc.T("lbl_home_quest"));
             if (_btnGoQuestTab != null) _btnGoQuestTab.Content = Loc.T("btn_go_quest");

@@ -518,10 +518,9 @@ namespace ScrcpyLauncher
             if (mode == "keymap")
             {
                 // Pure video/audio monitor mode: InputHookEngine + ScrcpyControlClient act as the exclusive single input gateway
-                // (prevents unmapped-key MHO resolution blur AND eliminates dual-clipboard semclipboard race conditions!)
+                // (prevents unmapped-key MHO resolution blur; ScrcpyControlClient keeps clipboard_autosync=false so only scrcpy.exe handles optional clipboard autosync!)
                 args.Add("--mouse=disabled");
                 args.Add("--keyboard=disabled");
-                args.Add("--no-clipboard-autosync");
             }
             else if (mode == "gamepad")
             {
@@ -531,8 +530,9 @@ namespace ScrcpyLauncher
                 args.Add("-G");
                 args.Add("--mouse-bind=-hsn:++++");
                 args.Add("--keyboard=disabled");
-                args.Add("--no-clipboard-autosync");
             }
+            if (_chkClipboardSync != null && _chkClipboardSync.IsChecked != true)
+                args.Add("--no-clipboard-autosync");
             // Note: --keyboard=uhid is intentionally omitted so Android tablets (Galaxy Tab DeX / Lenovo Y700 / Xiaoxin ZUI)
             // never auto-switch to PC/DeX mode, Alt+O works natively, and Korean chat works cleanly via the F2 mini chat bar!
 

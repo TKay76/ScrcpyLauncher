@@ -584,7 +584,7 @@ namespace ScrcpyLauncher
             <StackPanel Orientation='Horizontal'>
               <TextBlock Text='HuntLink' FontSize='16' FontWeight='Bold' Foreground='{DynamicResource FgPrimary}'/>
               <Border Background='{DynamicResource AccentGoldSoftBg}' BorderBrush='{DynamicResource AccentGoldSoftBd}' BorderThickness='1' CornerRadius='5' Padding='4,1' Margin='4,0,0,0' VerticalAlignment='Center'>
-                <TextBlock x:Name='txtBrandVer' Text='v2.2.1' FontSize='9' FontWeight='Bold' Foreground='{DynamicResource AccentGoldSoftFg}'/>
+                <TextBlock x:Name='txtBrandVer' Text='v2.2.2' FontSize='9' FontWeight='Bold' Foreground='{DynamicResource AccentGoldSoftFg}'/>
               </Border>
             </StackPanel>
             <TextBlock Text='MHO PC Companion' FontSize='9.5' Foreground='{DynamicResource FgMuted}' Margin='1,-1,0,0'/>
@@ -751,6 +751,7 @@ namespace ScrcpyLauncher
                 <CheckBox x:Name='chkRememberWin' Content='창 위치·크기 기억'/>
                 <CheckBox x:Name='chkAudioSafe' Content='오디오 안정화'/>
                 <CheckBox x:Name='chkAutoMuteBg' Content='다른 창 이동 시 음소거'/>
+                <CheckBox x:Name='chkClipboardSync' Content='클립보드 동기화'/>
               </WrapPanel>
             </StackPanel>
           </Border>

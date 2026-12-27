@@ -118,6 +118,7 @@ namespace ScrcpyLauncher
         public string Theme { get; set; }
         public string HwDec { get; set; }
         public string RenderVsync { get; set; }
+        public bool ClipboardAutosync { get; set; }
 
         public LauncherSettings()
         {
@@ -164,6 +165,7 @@ namespace ScrcpyLauncher
             Theme = "light";
             HwDec = "auto";
             RenderVsync = "auto";
+            ClipboardAutosync = true;
         }
 
         public static string GetSettingsPath()

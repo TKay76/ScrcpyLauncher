@@ -66,7 +66,7 @@ namespace ScrcpyLauncher
         private static void InitTable()
         {
             // Window & Header
-            A("win_title", "HuntLink v2.2.1 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.2.1 — MHO PC Launcher", "HuntLink v2.2.1 — MHO PC ランチャー");
+            A("win_title", "HuntLink v2.2.2 — 몬헌 아웃랜더스 PC 런처", "HuntLink v2.2.2 — MHO PC Launcher", "HuntLink v2.2.2 — MHO PC ランチャー");
             A("scrcpy_checking", "scrcpy 확인 중...", "Checking scrcpy...", "scrcpy 確認中...");
             A("scrcpy_ready", "scrcpy 준비됨", "scrcpy Ready", "scrcpy 準備完了");
             A("scrcpy_ready_ver", "scrcpy {0} 준비됨", "scrcpy {0} Ready", "scrcpy {0} 準備完了");
@@ -138,6 +138,9 @@ namespace ScrcpyLauncher
             A("chat_hint", "한글·영문·숫자 입력 후 Enter (Esc 취소)", "Type text & press Enter (Esc to cancel)", "文字を入力して Enter (Esc でキャンセル)");
             A("chat_send", "전송 ↵", "Send ↵", "送信 ↵");
             A("chk_auto_mute_bg", "다른 창 이동 시 음소거", "Auto-Mute in Background", "他ウィンドウ時ミュート");
+            A("chk_clipboard_sync", "클립보드 동기화", "Clipboard Sync", "クリップボード同期");
+            A("g_clipsync_t", "클립보드 자동 동기화 (폰 ↔ PC)", "Clipboard Auto-Sync (Phone ↔ PC)", "クリップボード自動同期 (端末 ↔ PC)");
+            A("g_clipsync_b", "켜면 폰에서 복사한 멀티 방 코드 등을 PC에서 바로 Ctrl+V로 붙여넣을 수 있습니다. F2 채팅 전송 시 기존 PC 클립보드는 자동으로 보호·복원됩니다. (끄면 --no-clipboard-autosync 적용)", "When enabled, text copied on your phone (e.g. room codes) immediately syncs to your PC clipboard for Ctrl+V. F2 chat automatically backs up and restores your PC clipboard. (Uncheck to pass --no-clipboard-autosync)", "オンにすると端末でコピーした部屋コード等をPC側ですぐCtrl+Vできます。F2チャット送信時は元のPCクリップボードを自動で保護・復元します。（オフで --no-clipboard-autosync）");
             A("chk_quest_nest_first", "둥지 퀘스트 먼저 보기", "Show Nest Quests First", "巣クエストを上に表示");
             A("g_pmon_t", "내 모니터 맞춤 프리셋", "Match Monitor Preset", "モニター解像度プリセット");
             A("g_pmon_b", "현재 PC 주 모니터 해상도와 비율(16:9 · 21:9 울트라와이드 등)을 자동 감지해 가상 디스플레이 해상도와 DPI를 자동으로 맞춰줍니다.", "Automatically detects your primary PC monitor resolution & aspect ratio (16:9, 21:9 ultrawide, etc.) and configures Virtual Display + DPI to match.", "PCメインモニターの解像度・比率(16:9 / 21:9等)を自動検出し、仮想ディスプレイ解像度とDPIを自動で合わせます。");

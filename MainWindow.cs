@@ -203,6 +203,7 @@ namespace ScrcpyLauncher
         private bool _isCapturingScreenshot = false;
         private bool _isConnectingKeymap = false;
         private int _imeProbeSeq = 0;
+        private int _chatClipRestoreSeq = 0;
         private DateTime _lastChatBarClosedUtc = DateTime.MinValue;
         private DateTime _lastShareShotUtc = DateTime.MinValue;
         private DateTime _lastQuestScanUtc = DateTime.MinValue;
@@ -287,6 +288,7 @@ namespace ScrcpyLauncher
         private CheckBox _chkAlwaysOnTop;
         private CheckBox _chkRememberWin;
         private CheckBox _chkPrintFps;
+        private CheckBox _chkClipboardSync;
         private int _trackedWinX = -32000;
         private int _trackedWinY = -32000;
         private int _trackedWinW = 0;
@@ -715,6 +717,7 @@ namespace ScrcpyLauncher
             _btnPresetNative = (Button)root.FindName("btnPresetNative");
             _btnPresetWifi = (Button)root.FindName("btnPresetWifi");
             _chkAutoMuteBg = (CheckBox)root.FindName("chkAutoMuteBg");
+            _chkClipboardSync = (CheckBox)root.FindName("chkClipboardSync");
             _chkQuestNestFirst = (CheckBox)root.FindName("chkQuestNestFirst");
 
             _bdHomeQuestCard = (Border)root.FindName("bdHomeQuestCard");
@@ -775,6 +778,7 @@ namespace ScrcpyLauncher
             AttachGuide(_chkStayAwake, "g_awake_t", "g_awake_b");
             AttachGuide(_chkLowLatency, "g_ll_t", "g_ll_b");
             if (_chkRawAudio != null) AttachGuide(_chkRawAudio, "g_rawaud_t", "g_rawaud_b");
+            if (_chkClipboardSync != null) AttachGuide(_chkClipboardSync, "g_clipsync_t", "g_clipsync_b");
             AttachGuide(_chkNoAudio, "g_noaud_t", "g_noaud_b");
             AttachGuide(_chkAudioSafe, "g_audsafe_t", "g_audsafe_b");
             AttachGuide(_chkFullscreen, "g_fs_t", "g_fs_b");
@@ -1124,6 +1128,11 @@ namespace ScrcpyLauncher
             _chkRememberWin.Unchecked += (s, e) => onOptChanged();
             _chkPrintFps.Checked += (s, e) => onOptChanged();
             _chkPrintFps.Unchecked += (s, e) => onOptChanged();
+            if (_chkClipboardSync != null)
+            {
+                _chkClipboardSync.Checked += (s, e) => onOptChanged();
+                _chkClipboardSync.Unchecked += (s, e) => onOptChanged();
+            }
             _chkGamepadKbAssist.Checked += (s, e) =>
             {
                 if (_isInitializing) return;
@@ -1838,6 +1847,7 @@ namespace ScrcpyLauncher
             _chkNoAudio.IsChecked = _settings.NoAudio;
             _chkAudioSafe.IsChecked = _settings.AudioBufferSafe;
             if (_chkAutoMuteBg != null) _chkAutoMuteBg.IsChecked = _settings.AutoMuteBackground;
+            if (_chkClipboardSync != null) _chkClipboardSync.IsChecked = _settings.ClipboardAutosync;
             if (_chkQuestNestFirst != null) _chkQuestNestFirst.IsChecked = _settings.NestQuestsFirst;
             _chkFullscreen.IsChecked = _settings.Fullscreen;
             _chkAlwaysOnTop.IsChecked = _settings.AlwaysOnTop;
@@ -1908,6 +1918,7 @@ namespace ScrcpyLauncher
             _settings.NoAudio = _chkNoAudio.IsChecked == true;
             _settings.AudioBufferSafe = _chkAudioSafe.IsChecked == true;
             if (_chkAutoMuteBg != null) _settings.AutoMuteBackground = _chkAutoMuteBg.IsChecked == true;
+            if (_chkClipboardSync != null) _settings.ClipboardAutosync = _chkClipboardSync.IsChecked == true;
             if (_chkQuestNestFirst != null) _settings.NestQuestsFirst = _chkQuestNestFirst.IsChecked == true;
             _settings.Fullscreen = _chkFullscreen.IsChecked == true;
             _settings.AlwaysOnTop = _chkAlwaysOnTop.IsChecked == true;
