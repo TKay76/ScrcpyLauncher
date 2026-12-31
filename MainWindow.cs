@@ -487,7 +487,7 @@ namespace ScrcpyLauncher
             _hookEngine.StatusMessage += (msg) => Dispatcher.BeginInvoke(new Action(() => AppendLog(msg)));
             _hookEngine.CameraLockChanged += (locked) => Dispatcher.BeginInvoke(new Action(() =>
             {
-                if (locked && _scrcpyProcess != null && !_scrcpyProcess.HasExited)
+                if (locked && _hookEngine != null && _hookEngine.IsCameraLocked && _scrcpyProcess != null && !_scrcpyProcess.HasExited)
                 {
                     if (_cursorHider == null) _cursorHider = new CursorHiderWindow();
                     _cursorHider.ShowAtScreenPoint(_hookEngine.CenterScreenX, _hookEngine.CenterScreenY, GetMirrorWindowHandle());

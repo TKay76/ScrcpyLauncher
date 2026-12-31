@@ -19,6 +19,8 @@ namespace ScrcpyLauncher
 {
     public partial class MainWindow : Window
     {
+        private readonly object _questDiskLock = new object();
+
         private async Task ScanCurrentQuestAsync(bool forceAdd)
         {
             if (_isQuestScanningNow) return;
@@ -43,9 +45,15 @@ namespace ScrcpyLauncher
                 }
 
                 QuestEntry entry = res.Item1;
-                // Always learn unknown quest titles FIRST even if already 10/10 or duplicate!
-                QuestOcrService.LearnQuestTitle(entry);
-                QuestOcrService.AppendToQuestLog(entry);
+                // Always learn unknown quest titles FIRST even if already 10/10 or duplicate (offload disk flush off UI thread)!
+                await Task.Run(() =>
+                {
+                    lock (_questDiskLock)
+                    {
+                        QuestOcrService.LearnQuestTitle(entry);
+                        QuestOcrService.AppendToQuestLog(entry);
+                    }
+                });
 
                 string skipToast = null;
                 if (_lastQuestScannedEntry != null &&
@@ -172,7 +180,16 @@ namespace ScrcpyLauncher
         private void RefreshQuestPlannerUi()
         {
             if (!_isInitializing)
-                QuestOcrService.SaveActiveQuests(_scannedQuests);
+            {
+                var saveSnap = new List<QuestEntry>(_scannedQuests);
+                Task.Run(() =>
+                {
+                    lock (_questDiskLock)
+                    {
+                        QuestOcrService.SaveActiveQuests(saveSnap);
+                    }
+                });
+            }
             _txtQuestCount.Text = Loc.F("q_count_fmt", _scannedQuests.Count);
 
             bool nestFirst = _chkQuestNestFirst != null && _chkQuestNestFirst.IsChecked == true;

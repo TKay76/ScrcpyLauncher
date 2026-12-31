@@ -10,18 +10,21 @@ namespace ScrcpyLauncher
     {
         private readonly ScrcpyControlClient _client;
         private readonly object _stateLock = new object();
-        private KeymapProfile _profile;
+        private readonly object _hookLifecycleLock = new object();
+        private volatile KeymapProfile _profile;
         private IntPtr _targetHwnd = IntPtr.Zero;
 
         private IntPtr _kbHook = IntPtr.Zero;
         private IntPtr _mouseHook = IntPtr.Zero;
         private LowLevelProc _kbProc;
         private LowLevelProc _mouseProc;
+        private Thread _hookThread;
+        private volatile int _hookThreadId = 0;
         private Thread _pacingThread;
         private ManualResetEvent _pacingStop;
 
-        private bool _active = false;
-        private bool _isPaused = false;
+        private volatile bool _active = false;
+        private volatile bool _isPaused = false;
         private int _tickInProgress = 0;
 
         // Fixed multi-touch pointer slots (commercial Android emulator architecture: prevents ghost touches & pinch-zoom collisions!)
@@ -39,7 +42,7 @@ namespace ScrcpyLauncher
         }
 
         // Camera state (flushed smoothly on 10ms EngineTick — no SetCursorPos inside WH_MOUSE_LL!)
-        private bool _cameraLocked = false;
+        private volatile bool _cameraLocked = false;
         private long _camTouchId = 0;
         private double _camCurX = 6060;
         private double _camCurY = 2780;
@@ -179,6 +182,19 @@ namespace ScrcpyLauncher
             public IntPtr dwExtraInfo;
         }
 
+        private const uint WM_QUIT = 0x0012;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSG
+        {
+            public IntPtr hwnd;
+            public uint message;
+            public IntPtr wParam;
+            public IntPtr lParam;
+            public uint time;
+            public POINT pt;
+        }
+
         [DllImport("user32.dll", SetLastError = true)]
         private static extern IntPtr SetWindowsHookEx(int idHook, LowLevelProc lpfn, IntPtr hMod, uint dwThreadId);
 
@@ -187,6 +203,24 @@ namespace ScrcpyLauncher
 
         [DllImport("user32.dll")]
         private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("user32.dll")]
+        private static extern int GetMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax);
+
+        [DllImport("user32.dll")]
+        private static extern bool PeekMessage(out MSG lpMsg, IntPtr hWnd, uint wMsgFilterMin, uint wMsgFilterMax, uint wRemoveMsg);
+
+        [DllImport("user32.dll")]
+        private static extern bool TranslateMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr DispatchMessage(ref MSG lpMsg);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool PostThreadMessage(uint idThread, uint Msg, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
 
         [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
         private static extern IntPtr GetModuleHandle(string lpModuleName);
@@ -292,6 +326,7 @@ namespace ScrcpyLauncher
         public void SetTargetWindow(IntPtr hwnd)
         {
             _targetHwnd = hwnd;
+            Thread.MemoryBarrier();
         }
 
         public bool Start()
@@ -303,41 +338,120 @@ namespace ScrcpyLauncher
         public bool Start(out int win32Error)
         {
             win32Error = 0;
-            if (_active) return true;
+            lock (_hookLifecycleLock)
+            {
+                if (_active) return true;
 
-            using (var curProcess = Process.GetCurrentProcess())
-            using (var curModule = curProcess.MainModule)
-            {
-                IntPtr hMod = GetModuleHandle(curModule.ModuleName);
-                _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, hMod, 0);
-                if (_kbHook == IntPtr.Zero)
+                string moduleName;
+                using (var curProcess = Process.GetCurrentProcess())
+                using (var curModule = curProcess.MainModule)
                 {
-                    win32Error = Marshal.GetLastWin32Error();
+                    moduleName = curModule.ModuleName;
+                }
+
+                var ready = new ManualResetEvent(false);
+                bool hookOk = false;
+                int hookErr = 0;
+
+                _hookThread = new Thread(() =>
+                {
+                    try
+                    {
+                        // Create Win32 message queue before publishing thread id or installing LL hooks
+                        MSG initMsg;
+                        PeekMessage(out initMsg, IntPtr.Zero, 0, 0, 0);
+                        _hookThreadId = (int)GetCurrentThreadId();
+
+                        IntPtr hMod = GetModuleHandle(moduleName);
+                        _kbHook = SetWindowsHookEx(WH_KEYBOARD_LL, _kbProc, hMod, 0);
+                        if (_kbHook == IntPtr.Zero)
+                        {
+                            hookErr = Marshal.GetLastWin32Error();
+                            _hookThreadId = 0;
+                            hookOk = false;
+                            ready.Set();
+                            return;
+                        }
+                        _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
+                        if (_mouseHook == IntPtr.Zero)
+                        {
+                            hookErr = Marshal.GetLastWin32Error();
+                            UnhookWindowsHookEx(_kbHook);
+                            _kbHook = IntPtr.Zero;
+                            _hookThreadId = 0;
+                            hookOk = false;
+                            ready.Set();
+                            return;
+                        }
+
+                        hookOk = true;
+                        ready.Set();
+
+                        MSG msg;
+                        while (GetMessage(out msg, IntPtr.Zero, 0, 0) > 0)
+                        {
+                            TranslateMessage(ref msg);
+                            DispatchMessage(ref msg);
+                        }
+                    }
+                    catch
+                    {
+                        if (!hookOk)
+                        {
+                            if (hookErr == 0) hookErr = Marshal.GetLastWin32Error();
+                            try { ready.Set(); } catch { }
+                        }
+                    }
+                    finally
+                    {
+                        if (_kbHook != IntPtr.Zero) { try { UnhookWindowsHookEx(_kbHook); } catch { } _kbHook = IntPtr.Zero; }
+                        if (_mouseHook != IntPtr.Zero) { try { UnhookWindowsHookEx(_mouseHook); } catch { } _mouseHook = IntPtr.Zero; }
+                        _hookThreadId = 0;
+                    }
+                })
+                {
+                    IsBackground = true,
+                    Priority = ThreadPriority.AboveNormal,
+                    Name = "HuntLinkInputHook"
+                };
+
+                _hookThread.Start();
+                bool signaled = ready.WaitOne(3000);
+                ready.Dispose();
+
+                if (!signaled || !hookOk)
+                {
+                    win32Error = hookErr;
+                    int tid = _hookThreadId;
+                    Thread ht = _hookThread;
+                    if (tid != 0)
+                    {
+                        try { PostThreadMessage((uint)tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero); } catch { }
+                    }
+                    if (ht != null && Thread.CurrentThread != ht && ht.IsAlive)
+                    {
+                        try { ht.Join(500); } catch { }
+                    }
+                    _hookThread = null;
+                    _hookThreadId = 0;
                     return false;
                 }
-                _mouseHook = SetWindowsHookEx(WH_MOUSE_LL, _mouseProc, hMod, 0);
-                if (_mouseHook == IntPtr.Zero)
+
+                if (!_hiResTimerActive)
                 {
-                    win32Error = Marshal.GetLastWin32Error();
-                    UnhookWindowsHookEx(_kbHook);
-                    _kbHook = IntPtr.Zero;
-                    return false;
+                    try { timeBeginPeriod(1); _hiResTimerActive = true; } catch { }
                 }
+                _active = true;
+                _pacingStop = new ManualResetEvent(false);
+                _pacingThread = new Thread(PacingLoop)
+                {
+                    IsBackground = true,
+                    Priority = ThreadPriority.AboveNormal,
+                    Name = "HuntLinkInputPacing"
+                };
+                _pacingThread.Start();
+                return true;
             }
-            if (!_hiResTimerActive)
-            {
-                try { timeBeginPeriod(1); _hiResTimerActive = true; } catch { }
-            }
-            _active = true;
-            _pacingStop = new ManualResetEvent(false);
-            _pacingThread = new Thread(PacingLoop)
-            {
-                IsBackground = true,
-                Priority = ThreadPriority.AboveNormal,
-                Name = "HuntLinkInputPacing"
-            };
-            _pacingThread.Start();
-            return true;
         }
 
         private void PacingLoop()
@@ -369,33 +483,54 @@ namespace ScrcpyLauncher
 
         public void Stop()
         {
-            if (!_active) return;
-            _active = false;
-            _isPaused = false;
-            if (_pacingStop != null)
+            lock (_hookLifecycleLock)
             {
-                try { _pacingStop.Set(); } catch { }
-            }
-            if (_pacingThread != null && Thread.CurrentThread != _pacingThread && _pacingThread.IsAlive)
-            {
-                try { _pacingThread.Join(300); } catch { }
-            }
-            _pacingThread = null;
-            if (_pacingStop != null)
-            {
-                try { _pacingStop.Dispose(); } catch { }
-                _pacingStop = null;
-            }
-            if (_hiResTimerActive)
-            {
-                try { timeEndPeriod(1); } catch { }
-                _hiResTimerActive = false;
-            }
-            SetCameraLock(false);
-            ReleaseAllInputs();
+                if (!_active && _hookThread == null) return;
+                _active = false;
+                _isPaused = false;
+                if (_pacingStop != null)
+                {
+                    try { _pacingStop.Set(); } catch { }
+                }
+                if (_pacingThread != null && Thread.CurrentThread != _pacingThread && _pacingThread.IsAlive)
+                {
+                    try { _pacingThread.Join(300); } catch { }
+                }
+                _pacingThread = null;
+                if (_pacingStop != null)
+                {
+                    try { _pacingStop.Dispose(); } catch { }
+                    _pacingStop = null;
+                }
+                if (_hiResTimerActive)
+                {
+                    try { timeEndPeriod(1); } catch { }
+                    _hiResTimerActive = false;
+                }
+                SetCameraLock(false);
+                ReleaseAllInputs();
 
-            if (_kbHook != IntPtr.Zero) { UnhookWindowsHookEx(_kbHook); _kbHook = IntPtr.Zero; }
-            if (_mouseHook != IntPtr.Zero) { UnhookWindowsHookEx(_mouseHook); _mouseHook = IntPtr.Zero; }
+                int tid = _hookThreadId;
+                Thread ht = _hookThread;
+                if (tid != 0)
+                {
+                    bool posted = false;
+                    try { posted = PostThreadMessage((uint)tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero); } catch { }
+                    if (!posted)
+                    {
+                        Thread.Sleep(10);
+                        try { PostThreadMessage((uint)tid, WM_QUIT, IntPtr.Zero, IntPtr.Zero); } catch { }
+                    }
+                }
+                if (ht != null && Thread.CurrentThread != ht && ht.IsAlive)
+                {
+                    try { ht.Join(1000); } catch { }
+                }
+                if (_kbHook != IntPtr.Zero) { try { UnhookWindowsHookEx(_kbHook); } catch { } _kbHook = IntPtr.Zero; }
+                if (_mouseHook != IntPtr.Zero) { try { UnhookWindowsHookEx(_mouseHook); } catch { } _mouseHook = IntPtr.Zero; }
+                _hookThread = null;
+                _hookThreadId = 0;
+            }
         }
 
         private void EngineTick(object state)
